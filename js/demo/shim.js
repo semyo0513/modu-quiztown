@@ -2,7 +2,7 @@
  * config.js에 GAS_URL을 넣으면 이 파일은 쓰이지 않습니다. 체험 자료는 이 브라우저에만 남습니다. */
 (function (G) {
   'use strict';
-  var KEY = 'quiztown.demo.v3',
+  var KEY = 'quiztown.demo.v4',
     DB = { sheets: {}, props: {}, files: {} },
     CACHE = {},
     seq = 0,
@@ -48,6 +48,9 @@
       this.d().push(r.map(coerce));
       save();
     },
+    clearContents: function () {
+      this.d().length = 0;
+    },
     getRange: function (r, c, nr, nc) {
       // 실제 시트처럼 없는 줄을 가리키면 오류를 냅니다.
       if (nr < 1 || r + nr - 1 > this.getMaxRows()) throw new Error('getRange 범위 오류: ' + this.name);
@@ -74,6 +77,28 @@
           },
           setNumberFormat: function () {
             return o;
+          },
+          setFormulas: function (v) {
+            // 구글 시세 함수만 흉내 냅니다. 값은 __demoQuote가 만든 연습용 숫자입니다.
+            var ask = function (f, row) {
+              var m = String(f).match(/^="([^"]+)"$/);
+              if (m) return m[1];
+              m = String(f).match(/^=GOOGLEFINANCE\("([^"]+)","(\w+)"\)$/);
+              if (m) {
+                var q = G.__demoQuote && G.__demoQuote(m[1]);
+                return q ? q[m[2]] : '#N/A';
+              }
+              return row[4] === 'KRW' ? 1 : row[4] === 'USD' ? 1300 : '#N/A';
+            };
+            return o.setValues(
+              v.map(function (row) {
+                var out = [];
+                row.forEach(function (f) {
+                  out.push(ask(f, out));
+                });
+                return out;
+              })
+            );
           },
           setFontWeight: function () {
             return o;

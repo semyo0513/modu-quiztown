@@ -140,7 +140,7 @@
       if (r.pay && QT.me.econ) {
         QT.me.econ.cash += r.pay;
         UI.hudMe();
-        QT.toast(`별조각 보상으로 ${r.pay}${QT.josa(QT.me.econ.unit, '을', '를')} 받았습니다.`);
+        QT.toast(`별조각 보상으로 ${QT.josa(QT.money(QT.me.econ, r.pay), '을', '를')} 받았습니다.`);
       }
     } catch {
       dirty = true;

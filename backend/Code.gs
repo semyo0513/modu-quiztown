@@ -154,7 +154,25 @@ var TABLES = {
     '예금',
     { depId: '예금ID', classId: '학급ID', uid: '회원ID', amt: '원금', rate: '이율', days: '기간', due: '만기', status: '상태', at: '맡긴시각' }
   ],
-  stocks: ['주식', { stockId: '주식ID', classId: '학급ID', name: '회사', desc: '설명', price: '주가', hist: '주가기록', open: '거래', gone: '삭제' }],
+  stocks: [
+    '주식',
+    {
+      stockId: '주식ID',
+      classId: '학급ID',
+      name: '회사',
+      desc: '설명',
+      price: '주가',
+      hist: '주가기록',
+      open: '거래',
+      gone: '삭제',
+      code: '실제종목',
+      ratio: '환산비율',
+      real: '실제가격',
+      cur: '통화',
+      pct: '등락률',
+      seen: '시세시각'
+    }
+  ],
   holds: ['보유주식', { key: '보유ID', classId: '학급ID', uid: '회원ID', stockId: '주식ID', qty: '수량', cost: '산값합계' }],
   logs: ['로그', { at: '시각', who: '아이디', role: '역할', act: '동작', detail: '내용' }]
 };
@@ -167,7 +185,7 @@ function routes_() {
   return {
     ping: [
       function () {
-        return { v: 3 };
+        return { v: 4 };
       },
       '',
       0
@@ -231,12 +249,13 @@ function routes_() {
     spendFund: [spendFund_, 't', 1],
     saveItem: [saveItem_, 't', 1],
     itemDone: [itemDone_, 't', 1],
-    saveStock: [saveStock_, 't', 1]
+    saveStock: [saveStock_, 't', 1],
+    findStock: [findStock_, 't', 0]
   };
 }
 
 function doGet() {
-  return out_({ ok: true, data: { app: '모두의 퀴즈타운', v: 3 } });
+  return out_({ ok: true, data: { app: '모두의 퀴즈타운', v: 4 } });
 }
 function doPost(e) {
   var b;
@@ -586,7 +605,7 @@ function pub_(u) {
     o.groupName = g ? g.name : '';
     o.room = room_(u.classId);
     var E = econC_(u.classId);
-    o.econ = E.on ? { unit: E.cfg.unit, cash: Number(acct_(u.uid).cash) } : null;
+    o.econ = E.on ? { unit: E.cfg.unit, front: E.cfg.front, cash: Number(acct_(u.uid).cash) } : null;
   }
   return o;
 }
@@ -1780,7 +1799,8 @@ function setTeacher_(b, me) {
  * 돈은 반드시 moves_ 한 곳으로만 움직이고, 움직일 때마다 '거래' 시트에 한 줄이 남습니다.
  * 잔액을 바꾸는 동작은 모두 잠금 안에서 처리해, 동시에 눌러도 돈이 두 번 나가거나 들어오지 않습니다. */
 var ECON = {
-  unit: '냥',
+  unit: '냥', // 돈의 이름
+  front: false, // true면 숫자 앞에 붙입니다 (₩100)
   tax: 10,
   vat: 5,
   quiz: 100,
@@ -1794,6 +1814,7 @@ var ECON = {
     { d: 7, r: 10 }
   ]
 };
+var BIG = 100000000; // 한 번에 다룰 수 있는 가장 큰 금액
 var FUND = 'fund'; // 거래 시트에서 국고를 뜻하는 회원ID
 // '추천 구성으로 시작'을 누르면 넣어 주는 직업, 상품, 주식
 var STARTER = {
@@ -1846,7 +1867,7 @@ function locked_(fn) {
   var l = LockService.getScriptLock();
   if (!l.tryLock(25000)) throw err_('BUSY', '접속이 몰려 있습니다. 잠시 뒤 다시 눌러 주세요.');
   HELD = true;
-  ['econ', 'accts', 'users'].forEach(function (t) {
+  ['econ', 'accts', 'users', 'stocks', 'holds'].forEach(function (t) {
     delete MEM[t];
   });
   try {
@@ -1956,6 +1977,10 @@ function fund_(e, amt, kind, memo) {
   set_('econ', e, { fund: b });
   append_('ledger', [{ at: now_(), classId: e.classId, uid: FUND, kind: kind, amt: amt, bal: b, memo: memo || '', by: '' }]);
 }
+function won_(cfg, n) {
+  // 화폐 단위를 붙인 금액 (안내 글에 씁니다)
+  return cfg.front ? cfg.unit + n : n + cfg.unit;
+}
 function pct_(n, p) {
   return Math.round((n * p) / 100);
 }
@@ -2037,6 +2062,7 @@ function ripe_(d) {
 }
 function wallet_(b, me) {
   // 학생 화면에 필요한 것을 한 번에 보냅니다. 다른 학생의 잔액은 보내지 않습니다.
+  if (b.market) refresh_();
   var e = find_('econ', 'classId', me.classId);
   if (!e || e.on !== 'Y') return { on: false };
   var cfg = ecfg_(e),
@@ -2118,6 +2144,7 @@ function wallet_(b, me) {
           price: Number(s.price),
           hist: json_(s.hist, []),
           open: s.open === 'Y',
+          real: real_(s),
           qty: h ? Number(h.qty) : 0,
           cost: h ? Number(h.cost) : 0
         };
@@ -2223,7 +2250,7 @@ function amount_(v, max, label) {
 }
 function deposit_(b, me) {
   var cfg = ecfg_(open_(me.classId)),
-    amt = amount_(b.amt, 1000000, '예금할 돈'),
+    amt = amount_(b.amt, BIG, '예금할 돈'),
     p = cfg.deps.filter(function (x) {
       return x.d === Number(b.days);
     })[0],
@@ -2234,7 +2261,7 @@ function deposit_(b, me) {
     }, 0);
   if (!p) throw err_('INPUT', '예금 상품을 다시 골라 주세요.');
   if (sum + amt > cfg.depMax)
-    throw err_('DENY', '예금은 모두 합해 ' + cfg.depMax + cfg.unit + '까지 맡길 수 있습니다. 지금 맡긴 돈은 ' + sum + cfg.unit + '입니다.');
+    throw err_('DENY', '예금은 모두 합해 ' + won_(cfg, cfg.depMax) + '까지 맡길 수 있습니다. 지금 맡긴 돈은 ' + won_(cfg, sum) + '입니다.');
   moves_(me.classId, [{ uid: me.uid, amt: -amt, kind: '예금', memo: p.d + '일 예금' }]);
   add_('deps', {
     depId: newId_('d'),
@@ -2263,8 +2290,9 @@ function withdraw_(b, me) {
   return wallet_(b, me);
 }
 function trade_(b, me) {
-  // 사고파는 값은 언제나 서버의 지금 가격입니다.
+  // 사고파는 값은 언제나 서버의 지금 가격입니다. 실제 주식은 시세가 오래됐으면 새로 받고 나서 거래합니다.
   open_(me.classId);
+  refresh_();
   var s = pick_('stocks', 'stockId', b.stockId, me.classId, '주식'),
     sell = b.side === 'sell',
     n = amount_(b.qty, 10000, '수량'),
@@ -2284,7 +2312,7 @@ function trade_(b, me) {
 }
 function send_(b, me) {
   var cfg = ecfg_(open_(me.classId)),
-    amt = amount_(b.amt, 1000000, '보낼 돈'),
+    amt = amount_(b.amt, BIG, '보낼 돈'),
     to = mates_(me.classId).filter(function (u) {
       return u.uid === b.uid && u.uid !== me.uid;
     })[0];
@@ -2295,7 +2323,7 @@ function send_(b, me) {
       return l.uid === me.uid && l.kind === '보냄' && l.at.slice(0, 10) === day ? s - Number(l.amt) : s;
     }, 0);
   if (today + amt > cfg.sendMax)
-    throw err_('LIMIT', '하루에 ' + cfg.sendMax + cfg.unit + '까지 보낼 수 있습니다. 오늘 보낸 돈은 ' + today + cfg.unit + '입니다.');
+    throw err_('LIMIT', '하루에 ' + won_(cfg, cfg.sendMax) + '까지 보낼 수 있습니다. 오늘 보낸 돈은 ' + won_(cfg, today) + '입니다.');
   var memo = str_(b.memo, 40, '남길 말');
   moves_(me.classId, [
     { uid: me.uid, amt: -amt, kind: '보냄', memo: to.nick + (memo ? ' · ' + memo : ''), by: to.uid },
@@ -2304,12 +2332,146 @@ function send_(b, me) {
   return wallet_(b, me);
 }
 
+/* ----- 실제 주가: 구글 시트의 GOOGLEFINANCE 함수 -----
+ * '시세' 시트에 수식을 써서 값을 받아 옵니다. 무료이고 API 키가 필요 없습니다.
+ * 값은 최대 20분 늦을 수 있고, 10분에 한 번만 새로 받습니다. 종목: KRX(코스피), KOSDAQ, NASDAQ, NYSE */
+var QUOTE_COLS = ['종목', '이름', '가격', '등락률', '통화', '거래시각', '원화환산'];
+function real_(s) {
+  // 화면에 보여 줄 실제 주식 정보. 가상 회사면 null
+  return s.code ? { code: s.code, price: Number(s.real), cur: s.cur, pct: Number(s.pct || 0), at: s.seen } : null;
+}
+function codes_(v) {
+  // 시장 이름이 없으면 후보를 만듭니다: 005930 → KRX, KOSDAQ / AAPL → NASDAQ, NYSE
+  var c = String(v || '')
+    .toUpperCase()
+    .replace(/\s/g, '');
+  if (/^(KRX|KOSDAQ|NASDAQ|NYSE|NYSEARCA):[0-9A-Z.]{1,8}$/.test(c)) return [c];
+  if (/^[0-9][0-9A-Z]{5}$/.test(c)) return ['KRX:' + c, 'KOSDAQ:' + c];
+  if (/^[A-Z.]{1,6}$/.test(c)) return ['NASDAQ:' + c, 'NYSE:' + c];
+  throw err_('INPUT', '종목코드를 확인해 주세요. 한국 주식은 숫자 여섯 자리입니다.');
+}
+function fetchQuotes_(codes) {
+  // codes의 시세를 한 번에 받아 { 종목: {...} }로 돌려줍니다. 없는 종목은 빠집니다.
+  if (!HELD) throw new Error('fetchQuotes_는 잠금 안에서만 부릅니다.');
+  var ss = SpreadsheetApp.getActiveSpreadsheet(),
+    s = ss.getSheetByName('시세') || ss.insertSheet('시세'),
+    n = codes.length,
+    out = {},
+    rg = s.getRange(2, 1, n, QUOTE_COLS.length),
+    vals;
+  s.clearContents();
+  s.getRange(1, 1, 1, QUOTE_COLS.length).setValues([QUOTE_COLS]);
+  SpreadsheetApp.flush(); // 비운 뒤 다시 써야 새 값을 받습니다.
+  rg.setFormulas(
+    codes.map(function (c, i) {
+      var f = function (a) {
+        return '=GOOGLEFINANCE("' + c + '","' + a + '")';
+      };
+      return [
+        '="' + c + '"',
+        f('name'),
+        f('price'),
+        f('changepct'),
+        f('currency'),
+        f('tradetime'),
+        '=IF(E' + (i + 2) + '="KRW",1,GOOGLEFINANCE("CURRENCY:"&E' + (i + 2) + '&"KRW"))'
+      ];
+    })
+  );
+  for (var k = 0; k < 8; k++) {
+    SpreadsheetApp.flush();
+    vals = rg.getValues();
+    var wait = vals.some(function (r) {
+      return r.slice(1).some(function (v) {
+        return /loading|로드/i.test(String(v));
+      });
+    });
+    if (!wait) break;
+    Utilities.sleep(600);
+  }
+  vals.forEach(function (r) {
+    var p = Number(r[2]),
+      fx = Number(r[6]);
+    if (!(p > 0) || !(fx > 0)) return;
+    var t = r[5] instanceof Date ? Utilities.formatDate(r[5], 'Asia/Seoul', 'yyyy-MM-dd HH:mm') : String(r[5]);
+    out[r[0]] = { code: r[0], name: String(r[1]), price: p, pct: Number(r[3]) || 0, cur: String(r[4]), time: t, krw: p * fx };
+  });
+  return out;
+}
+function quote_(v) {
+  // 종목 하나 조회. 등록할 때 다시 쓰도록 10분 동안 기억합니다.
+  var cs = codes_(v),
+    hit = cs
+      .map(function (c) {
+        return json_(cache_().get('qq:' + c), null);
+      })
+      .filter(Boolean)[0];
+  if (hit) return hit;
+  var got = locked_(function () {
+      return fetchQuotes_(cs);
+    }),
+    q = got[cs[0]] || got[cs[1]];
+  if (!q) throw err_('INPUT', '구글에서 시세를 찾지 못했습니다. 종목코드를 확인해 주세요.');
+  cache_().put('qq:' + q.code, JSON.stringify(q), 600);
+  return q;
+}
+function findStock_(b, me) {
+  own_(me, b.classId);
+  return quote_(b.code);
+}
+function refresh_() {
+  // 등록된 실제 주식의 값을 모두 새로 고칩니다. 10분 안에 이미 했으면 건너뜁니다.
+  var fresh = function () {
+    return cache_().get('q:at');
+  };
+  if (fresh()) return;
+  if (
+    !filter_('stocks', function (s) {
+      return s.code && s.gone !== 'Y';
+    }).length
+  )
+    return;
+  try {
+    locked_(function () {
+      if (fresh()) return; // 기다리는 동안 다른 사람이 새로 고쳤으면 그대로 씁니다.
+      cache_().put('q:at', '1', 600);
+      var L = filter_('stocks', function (s) {
+          return s.code && s.gone !== 'Y';
+        }),
+        seen = {},
+        Q = fetchQuotes_(
+          L.map(function (s) {
+            return s.code;
+          }).filter(function (c) {
+            return seen[c] ? false : (seen[c] = true);
+          })
+        ),
+        day = now_().slice(0, 10);
+      L.forEach(function (s) {
+        var q = Q[s.code];
+        if (!q || (Number(s.real) === q.price && s.seen === q.time)) return;
+        var p = Math.max(1, Math.round(q.krw * Number(s.ratio))),
+          h = json_(s.hist, []),
+          z = h[h.length - 1];
+        // 하루에 점 하나: 같은 날은 마지막 값만 고칩니다.
+        if (z && z.at.slice(0, 10) === day && h.length > 1) z.p = p;
+        else if (!z || z.p !== p) h.push({ at: now_().slice(0, 16), p: p, t: '' });
+        set_('stocks', s, { price: p, real: q.price, cur: q.cur, pct: q.pct, seen: q.time, hist: JSON.stringify(h.slice(-30)) });
+      });
+    });
+  } catch (x) {
+    // 시세를 못 받아도 마지막 값으로 계속 쓸 수 있습니다.
+    if (!x || !x.app) console.error('refresh', x && x.stack);
+  }
+}
+
 /* ----- 교사 ----- */
 function tEcon_(b, me) {
   var c = own_(me, b.classId),
     e = find_('econ', 'classId', c.classId),
     cfg = ecfg_(e);
   if (!e || e.on !== 'Y') return { on: false, was: !!e, cfg: cfg };
+  if (b.market) refresh_();
   var jobs = live_('jobs', c.classId),
     stocks = live_('stocks', c.classId),
     price = {},
@@ -2377,7 +2539,15 @@ function tEcon_(b, me) {
       };
     }),
     stocks: stocks.map(function (s) {
-      return { stockId: s.stockId, name: s.name, desc: s.desc, price: Number(s.price), hist: json_(s.hist, []), open: s.open === 'Y' };
+      return {
+        stockId: s.stockId,
+        name: s.name,
+        desc: s.desc,
+        price: Number(s.price),
+        hist: json_(s.hist, []),
+        open: s.open === 'Y',
+        real: real_(s)
+      };
     }),
     buys: filter_('buys', function (x) {
       return x.classId === c.classId;
@@ -2409,15 +2579,16 @@ function saveEcon_(b, me) {
     s = b.cfg || old,
     seen = {},
     cfg = {
-      unit: str_(s.unit, 4, '돈의 이름', true),
+      unit: str_(s.unit, 6, '돈의 이름', true),
+      front: s.front === true,
       tax: int_(s.tax, 0, 50, 10),
       vat: int_(s.vat, 0, 50, 5),
-      quiz: int_(s.quiz, 0, 10000, 100),
-      mission: int_(s.mission, 0, 10000, 100),
-      star: int_(s.star, 0, 1000, 5),
+      quiz: int_(s.quiz, 0, BIG, 100),
+      mission: int_(s.mission, 0, BIG, 100),
+      star: int_(s.star, 0, BIG, 5),
       send: s.send === true,
-      sendMax: int_(s.sendMax, 1, 100000, 100),
-      depMax: int_(s.depMax, 0, 1000000, 1000),
+      sendMax: int_(s.sendMax, 1, BIG, 100),
+      depMax: int_(s.depMax, 0, BIG, 1000),
       deps: (Array.isArray(s.deps) ? s.deps : [])
         .slice(0, 4)
         .map(function (d) {
@@ -2430,24 +2601,29 @@ function saveEcon_(b, me) {
           return x.d - y.d;
         })
     };
-  var first = !e;
+  var first = !e,
+    x = [1, 10, 100].indexOf(Number(b.scale)) >= 0 ? Number(b.scale) : 1; // 처음 열 때 정하는 금액 크기
+  if (first && x > 1)
+    ['quiz', 'mission', 'star', 'sendMax', 'depMax'].forEach(function (k) {
+      cfg[k] = cfg[k] * x;
+    });
   if (first) e = add_('econ', { classId: c.classId, on: 'N', cfg: '', fund: 0, paid: '', at: now_() });
   set_('econ', e, { on: b.on === false ? 'N' : 'Y', cfg: JSON.stringify(cfg) });
-  if (first && b.starter) starter_(c.classId);
+  if (first && b.starter) starter_(c.classId, x);
   log_(me, '학급 경제 ' + (b.on === false ? '닫기' : '저장'), c.name);
   return tEcon_(b, me);
 }
-function starter_(id) {
+function starter_(id, x) {
   append_(
     'jobs',
     STARTER.jobs.map(function (j) {
-      return { jobId: newId_('j'), classId: id, name: j[0], duty: j[1], pay: j[2], seats: j[3], gone: '' };
+      return { jobId: newId_('j'), classId: id, name: j[0], duty: j[1], pay: j[2] * x, seats: j[3], gone: '' };
     })
   );
   append_(
     'goods',
     STARTER.goods.map(function (g) {
-      return { itemId: newId_('i'), classId: id, name: g[0], desc: g[1], price: g[2], stock: g[3] || 30, max: g[4], open: 'Y', gone: '' };
+      return { itemId: newId_('i'), classId: id, name: g[0], desc: g[1], price: g[2] * x, stock: g[3] || 30, max: g[4], open: 'Y', gone: '' };
     })
   );
   append_(
@@ -2458,8 +2634,8 @@ function starter_(id) {
         classId: id,
         name: s[0],
         desc: s[1],
-        price: s[2],
-        hist: JSON.stringify([{ at: now_().slice(0, 10), p: s[2], t: '' }]),
+        price: s[2] * x,
+        hist: JSON.stringify([{ at: now_().slice(0, 10), p: s[2] * x, t: '' }]),
         open: 'Y',
         gone: ''
       };
@@ -2491,7 +2667,7 @@ function saveJob_(b, me) {
     return {
       name: str_(b.name, 12, '직업 이름', true),
       duty: str_(b.duty, 80, '하는 일'),
-      pay: int_(b.pay, 0, 100000, 100),
+      pay: int_(b.pay, 0, BIG, 100),
       seats: int_(b.seats, 1, 40, 1)
     };
   });
@@ -2554,7 +2730,7 @@ function grant_(b, me) {
   var c = own_(me, b.classId),
     e = open_(c.classId),
     fine = b.fine === true,
-    amt = amount_(b.amt, 100000, '금액'),
+    amt = amount_(b.amt, BIG, '금액'),
     memo = str_(b.memo, 60, '이유', true),
     ok = {},
     sum = 0;
@@ -2584,7 +2760,7 @@ function grant_(b, me) {
 function spendFund_(b, me) {
   var c = own_(me, b.classId),
     memo = str_(b.memo, 60, '쓴 곳', true);
-  fund_(open_(c.classId), -amount_(b.amt, 10000000, '금액'), '국고 사용', memo);
+  fund_(open_(c.classId), -amount_(b.amt, BIG, '금액'), '국고 사용', memo);
   log_(me, '국고 사용', memo);
   return tEcon_(b, me);
 }
@@ -2593,7 +2769,7 @@ function saveItem_(b, me) {
     return {
       name: str_(b.name, 16, '상품 이름', true),
       desc: str_(b.desc, 80, '설명'),
-      price: int_(b.price, 1, 100000, 100),
+      price: int_(b.price, 1, BIG, 100),
       stock: int_(b.stock, 0, 999, 1),
       max: int_(b.max, 0, 99, 0),
       open: b.open === false ? 'N' : 'Y'
@@ -2638,19 +2814,33 @@ function saveStock_(b, me) {
       set_('holds', h, { qty: 0, cost: 0 });
     });
   }
+  // 새 실제 주식이면 방금 조회한 시세를, 이미 있는 실제 주식이면 저장해 둔 시세를 씁니다.
+  var q = !b.del && !b.stockId && b.code ? quote_(b.code) : null;
+  if (
+    q &&
+    live_('stocks', String(b.classId)).some(function (o) {
+      return o.code === q.code;
+    })
+  )
+    throw err_('INPUT', '이미 등록한 주식입니다.');
   put_('stocks', 'stockId', 'k', '주식', b, me, function (o) {
     // 가격이 바뀌면 소식과 함께 기록을 남깁니다. 최근 30번까지 보관합니다.
-    var p = int_(b.price, 1, 100000, 100),
+    var p = int_(b.price, 1, BIG, 100),
       h = o ? json_(o.hist, []) : [],
-      t = str_(b.news, 60, '소식');
+      t = str_(b.news, 60, '소식'),
+      r = { name: str_(b.name, 14, '회사 이름', true), desc: str_(b.desc, 60, '설명'), price: p, open: b.open === false ? 'N' : 'Y' };
+    if (q) {
+      // 환산비율 = 우리 반 값 / 원화로 바꾼 실제 값. 뒤로는 이 비율로 실제 주가를 따라갑니다.
+      r.code = q.code;
+      r.ratio = p / q.krw;
+      r.real = q.price;
+      r.cur = q.cur;
+      r.pct = q.pct;
+      r.seen = q.time;
+    } else if (o && o.code && Number(o.price) !== p) r.ratio = (Number(o.ratio) * p) / Number(o.price);
     if (!o || Number(o.price) !== p || t) h.push({ at: now_().slice(0, 16), p: p, t: t });
-    return {
-      name: str_(b.name, 10, '회사 이름', true),
-      desc: str_(b.desc, 60, '설명'),
-      price: p,
-      hist: JSON.stringify(h.slice(-30)),
-      open: b.open === false ? 'N' : 'Y'
-    };
+    r.hist = JSON.stringify(h.slice(-30));
+    return r;
   });
   return tEcon_(b, me);
 }

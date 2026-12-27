@@ -413,5 +413,78 @@ good('signupStudent', { ...st, id: 'stu02', nick: '새' });
   fail('send', { token: s1, uid: u2, amt: 1 }, 'DENY', '닫은 뒤 송금');
   ok(good('saveEcon', t).on && cash(s1) === b1 + 87, '다시 열면 잔액 그대로');
 }
+
+/* ===== 실제 주식과 화폐 단위 ===== */
+{
+  const A3 = good('login', { id: 'boss', pw: 'pass1234' }).token,
+    cl = good('saveClass', { token: A3, name: '주식반', open: true, auto: true }),
+    t = { token: A3, classId: cl.classId };
+  good('signupStudent', { code: cl.code, id: 'stk1', pw: 'abcd1234', nick: '투자', agree: true });
+  const k = good('login', { id: 'stk1', pw: 'abcd1234' }).token,
+    fake = { 'KRX:005930': ['Samsung Electronics', 200000, 'KRW'], 'KOSDAQ:035900': ['JYP', 50000, 'KRW'], 'NYSE:DIS': ['Disney', 100, 'USD'] };
+  let calls = 0;
+  box.__demoQuote = c => (
+    calls++,
+    fake[c] ? { name: fake[c][0], price: fake[c][1], changepct: 1.5, currency: fake[c][2], tradetime: '2026-12-24 15:30' } : null
+  );
+  const later = () => box.CacheService.getScriptCache().remove('q:at');
+  // 화폐 단위
+  let e = good('saveEcon', { ...t, starter: true, scale: 100, cfg: { ...good('tEcon', t).cfg, unit: '₩', front: true } });
+  ok(
+    e.cfg.unit === '₩' && e.cfg.front === true && e.cfg.quiz === 10000 && e.jobs[0].pay === 12000 && e.stocks[0].price === 10000,
+    '단위 이름, 자리, 금액 크기'
+  );
+  ok(good('me', { token: k }).me.econ.front === true, '학생 화면에도 단위 자리');
+  fail('saveEcon', { ...t, cfg: { ...e.cfg, unit: '' } }, 'INPUT', '빈 단위');
+  fail('saveEcon', { ...t, cfg: { ...e.cfg, unit: '너무긴단위이름' } }, 'INPUT', '긴 단위');
+  ok(good('saveEcon', { ...t, scale: 100, cfg: { ...e.cfg, unit: '원', front: false } }).cfg.quiz === 10000, '이미 연 뒤에는 크기가 곱해지지 않음');
+  // 조회
+  let q = good('findStock', { ...t, code: '005930' });
+  ok(q.code === 'KRX:005930' && q.price === 200000 && q.krw === 200000, '숫자 여섯 자리로 조회');
+  ok(good('findStock', { ...t, code: '035900' }).code === 'KOSDAQ:035900', '코스닥 자동 판별');
+  q = good('findStock', { ...t, code: 'dis' });
+  ok(q.code === 'NYSE:DIS' && q.krw === 130000, '미국 종목과 환율');
+  fail('findStock', { ...t, code: '000001' }, 'INPUT', '없는 종목');
+  fail('findStock', { ...t, code: '1");X("' }, 'INPUT', '수식 끼워 넣기 막기');
+  fail('findStock', { ...t, code: 'KRX:005930","price")&A1' }, 'INPUT', '수식 끼워 넣기 막기 2');
+  fail('findStock', { token: k, classId: cl.classId, code: '005930' }, 'DENY', '학생이 조회');
+  fail('findStock', { token: B, classId: cl.classId, code: '005930' }, 'DENY', '다른 교사가 조회');
+  // 등록과 따라가기
+  e = good('saveStock', { ...t, code: 'KRX:005930', name: '삼성전자', price: 1000 });
+  const s0 = e.stocks.at(-1);
+  ok(s0.price === 1000 && s0.real.price === 200000 && s0.real.code === 'KRX:005930', '우리 반 값 1000으로 등록');
+  fail('saveStock', { ...t, code: '005930', name: '또', price: 5 }, 'INPUT', '같은 주식 두 번 등록');
+  good('grant', { ...t, uids: [e.list[0].uid], amt: 5000, memo: '용돈' });
+  good('wallet', { token: k, market: 1 });
+  good('trade', { token: k, stockId: s0.stockId, side: 'buy', qty: 2, price: 1000 });
+  fake['KRX:005930'][1] = 220000;
+  const c0 = calls;
+  let w = good('wallet', { token: k, market: 1 }),
+    st = w.stocks.find(x => x.stockId === s0.stockId);
+  ok(st.price === 1000 && calls === c0, '10분 안에는 다시 묻지 않음');
+  later();
+  fail('trade', { token: k, stockId: s0.stockId, side: 'sell', qty: 1, price: 1000 }, 'INPUT', '오래된 값으로 거래하면 새 주가를 알림');
+  st = good('wallet', { token: k, market: 1 }).stocks.find(x => x.stockId === s0.stockId);
+  ok(st.price === 1100 && st.real.price === 220000 && st.hist.length === 2, '실제 주가 10% 오르면 1100');
+  fake['KRX:005930'][1] = 210000;
+  later();
+  st = good('wallet', { token: k, market: 1 }).stocks.find(x => x.stockId === s0.stockId);
+  ok(st.price === 1050 && st.hist.length === 2, '같은 날은 점 하나만');
+  // 우리 반 값 다시 정하기
+  e = good('saveStock', { ...t, stockId: s0.stockId, name: '삼성전자', price: 2100, news: '값을 다시 정했습니다' });
+  fake['KRX:005930'][1] = 105000;
+  later();
+  e = good('tEcon', { ...t, market: 1 });
+  ok(e.stocks.at(-1).price === 1050, '새 비율로 따라감');
+  // 시세를 못 받을 때
+  delete fake['KRX:005930'];
+  later();
+  ok(good('tEcon', { ...t, market: 1 }).stocks.at(-1).price === 1050, '시세를 못 받으면 마지막 값 유지');
+  good('trade', { token: k, stockId: s0.stockId, side: 'sell', qty: 2, price: 1050 });
+  ok(good('wallet', { token: k }).cash === 5000 - 2000 + 2100, '사고팔아 남은 돈');
+  // 가상 회사는 그대로
+  ok(good('tEcon', t).stocks[0].real === null, '가상 회사는 시세 없음');
+  box.__demoQuote = null;
+}
 console.log(`서버 점검 ${n}개 중 ${n - bad}개 통과`);
 process.exit(bad ? 1 : 0);

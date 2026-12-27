@@ -193,10 +193,16 @@
       t.select();
     }
   };
-  // 받침에 맞춰 조사를 붙입니다: josa('솔','을','를') → 솔을
+  // 화폐 단위를 붙인 금액. u는 { unit, front }: 100냥, ₩100
+  QT.money = (u, n) => {
+    const v = Number(n).toLocaleString('ko-KR');
+    return u?.front ? u.unit + v : v + (u?.unit || '');
+  };
+  // 받침에 맞춰 조사를 붙입니다: josa('솔','을','를') → 솔을. 숫자로 끝나면 읽는 소리에 맞춥니다.
   QT.josa = (word, a, b) => {
     const s = String(word),
       c = s.charCodeAt(s.length - 1) - 0xac00;
+    if (/\d$/.test(s)) return s + ('013678'.includes(s.at(-1)) ? a : b);
     return s + (c >= 0 && c < 11172 && c % 28 ? a : b);
   };
   UI.time = s => {

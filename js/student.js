@@ -190,7 +190,7 @@
       UI.quest();
       if (r.pay && QT.me.econ) UI.setMoney({ ...QT.me.econ, cash: QT.me.econ.cash + r.pay });
       m.set(
-        `<div class="score"><strong>${r.score}<small>점</small></strong><p>${esc(S.title)}<br>한 번에 맞힌 문제 ${r.first}/${r.n} · ${UI.time(r.sec)}</p>${r.pay && QT.me.econ ? `<p class="earn">${QT.icon.coin} ${r.pay}${esc(QT.josa(QT.me.econ.unit, '을', '를'))} 벌었습니다</p>` : ''}</div>${r.review.length ? `<h3>다시 볼 문제</h3><ul class="review">${r.review.map(x => `<li><p>${esc(x.q)}</p><b>${esc(x.a)}</b>${x.x ? `<small>${esc(x.x)}</small>` : ''}</li>`).join('')}</ul>` : '<p class="empty">모든 문제를 한 번에 맞혔습니다.</p>'}<div class="row end"><button type="button" class="ghost" data-f>마을 산책하기</button>${student() ? '<button type="button" class="main" data-q>다른 모험 고르기</button>' : ''}</div>`
+        `<div class="score"><strong>${r.score}<small>점</small></strong><p>${esc(S.title)}<br>한 번에 맞힌 문제 ${r.first}/${r.n} · ${UI.time(r.sec)}</p>${r.pay && QT.me.econ ? `<p class="earn">${QT.icon.coin} ${esc(QT.josa(QT.money(QT.me.econ, r.pay), '을', '를'))} 벌었습니다</p>` : ''}</div>${r.review.length ? `<h3>다시 볼 문제</h3><ul class="review">${r.review.map(x => `<li><p>${esc(x.q)}</p><b>${esc(x.a)}</b>${x.x ? `<small>${esc(x.x)}</small>` : ''}</li>`).join('')}</ul>` : '<p class="empty">모든 문제를 한 번에 맞혔습니다.</p>'}<div class="row end"><button type="button" class="ghost" data-f>마을 산책하기</button>${student() ? '<button type="button" class="main" data-q>다른 모험 고르기</button>' : ''}</div>`
       );
       m.el.querySelector('[data-f]').onclick = () => {
         m.close();

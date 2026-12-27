@@ -14,7 +14,24 @@ QT.demoReady = new Promise(resolve =>
         NICK = ['하늘', '도토리', '새벽별', '감자', '물결', '모래', '단풍', '호두', '유자', '바람', '참새', '구름'],
         w = QT.world,
         T = w.T;
-      if (P.getProperty('SEEDED') !== '4') {
+      // 실제 시세 흉내: 종목마다 정해 둔 연습용 숫자이며 진짜 주가가 아닙니다.
+      window.__demoQuote = code => {
+        const known = QT.STOCKS.find(x => x[0] === code);
+        if (!known) return null;
+        const h = [...code].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 9973, 7),
+          us = /^N/.test(code),
+          tick = Math.floor(Date.now() / 6e5),
+          move = (((h + tick * 37) % 61) - 30) / 10; // 10분마다 -3% ~ +3%
+        const base = us ? 40 + (h % 300) : (20 + (h % 180)) * 1000;
+        return {
+          name: known[1],
+          price: us ? +(base * (1 + move / 100)).toFixed(2) : Math.round((base * (1 + move / 100)) / 100) * 100,
+          changepct: move,
+          currency: us ? 'USD' : 'KRW',
+          tradetime: new Date(tick * 6e5)
+        };
+      };
+      if (P.getProperty('SEEDED') !== '5') {
         window.__demoReset();
         const quiet = Logger.log;
         Logger.log = () => {};
@@ -212,12 +229,13 @@ QT.demoReady = new Promise(resolve =>
           const k = e.stocks.find(x => x.name === n);
           e = eco('saveStock', { stockId: k.stockId, name: k.name, desc: k.desc, price, news });
         });
+        eco('saveStock', { code: 'KRX:005930', name: '삼성전자', desc: '반도체와 휴대전화를 만드는 회사', price: 100 });
         const shop = call('wallet', {}, tk[2]);
         call('trade', { stockId: shop.stocks[0].stockId, side: 'buy', qty: 1 }, tk[2]);
         call('deposit', { amt: 100, days: 7 }, tk[1]);
         const got = call('buy', { itemId: shop.goods.find(x => x.name === '신청곡 재생권').itemId }, tk[2]);
         call('useItem', { buyId: got.buys[0].buyId }, tk[2]);
-        P.setProperty('SEEDED', '4');
+        P.setProperty('SEEDED', '5');
       }
       // 바깥 '미션 교실' 흉내
       window.__demoFetch = u => {

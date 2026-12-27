@@ -2017,3 +2017,70 @@ dialog > .body {
   width: 150px;
   flex: none;
 }
+
+/* ===== 화폐 단위와 실제 주식 ===== */
+.unit {
+  display: grid;
+  gap: 12px;
+  text-align: left;
+}
+.unit .row button {
+  min-width: 52px;
+  padding: 6px 14px;
+}
+.unit .sample {
+  background: var(--tint);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font: 400 19px/1.4 var(--jua);
+}
+.first .startf {
+  text-align: left;
+  margin-top: 6px;
+}
+button.mini {
+  min-height: 30px;
+  padding: 2px 12px;
+  border-radius: 999px;
+  font-size: 14px;
+  background: var(--tint);
+  color: var(--ink);
+}
+.real {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  color: var(--ink) !important;
+}
+.real small {
+  color: var(--soft);
+}
+.real a {
+  color: inherit;
+}
+.kfind button {
+  justify-content: space-between;
+}
+.kfind small {
+  color: var(--soft);
+}
+.found {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.found .row button {
+  flex: 1 1 130px;
+  flex-direction: column;
+  gap: 0;
+  line-height: 1.35;
+  padding: 8px;
+}
+.found .row small {
+  color: var(--soft);
+}
+
+.keys a {
+  color: inherit;
+  font-weight: 500;
+}

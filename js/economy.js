@@ -4,10 +4,11 @@
   const { esc, ui: UI, game: G, world: w } = QT,
     W = (QT.eco = { data: null });
   const num = n => Number(n).toLocaleString('ko-KR'),
-    unit = () => esc(W.data?.cfg.unit || QT.me?.econ?.unit || '');
+    // 화폐 단위 { unit, front }: 지갑 자료가 있으면 그것을, 없으면 로그인할 때 받은 것을 씁니다.
+    U = () => (W.data?.on && W.data.cfg) || QT.me?.econ || {};
   W.num = num;
-  const won = n => `${num(n)}${unit()}`,
-    sign = n => (n > 0 ? '+' : n < 0 ? '−' : '') + num(Math.abs(n)) + unit();
+  const won = n => esc(QT.money(U(), n)),
+    sign = n => (n > 0 ? '+' : n < 0 ? '−' : '') + won(Math.abs(n));
   const day = s => esc(s.slice(5, 16)),
     left = due => {
       const h = (new Date(due.replace(' ', 'T') + '+09:00') - Date.now()) / 36e5;
@@ -31,6 +32,14 @@
     return d ? `<b class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${num(Math.abs(d))}</b>` : '<b class="flat">변동 없음</b>';
   };
 
+  // 실제 주식의 진짜 가격 한 줄. 미국 종목의 시각은 현지 시각입니다.
+  W.price = r => (r.cur === 'KRW' ? num(r.price) + '원' : r.cur === 'USD' ? '$' + num(r.price) : num(r.price) + ' ' + r.cur);
+  W.google = c => 'https://www.google.com/finance/quote/' + encodeURIComponent(c.split(':').reverse().join(':')) + '?hl=ko';
+  W.real = r =>
+    r
+      ? `<p class="real"><span class="chip open">실제</span> ${esc(W.price(r))} <b class="${r.pct > 0 ? 'up' : r.pct < 0 ? 'down' : 'flat'}">${r.pct > 0 ? '▲' : r.pct < 0 ? '▼' : ''}${Math.abs(r.pct)}%</b> <small>${esc(String(r.at).slice(5, 16))}${r.cur === 'KRW' ? '' : ' 현지'} 기준${QT.DEMO ? ' · 연습용 숫자' : ''}</small> <a href="${esc(W.google(r.code))}" target="_blank" rel="noopener noreferrer">구글 금융</a></p>`
+      : '';
+
   // 위쪽 단추 줄의 금액. 경제를 새로 열었거나 닫았으면 단추 구성도 바꿉니다.
   UI.setMoney = e => {
     const was = !!QT.me.econ;
@@ -40,7 +49,7 @@
   };
   function take(d) {
     W.data = d;
-    UI.setMoney(d.on ? { unit: d.cfg.unit, cash: d.cash } : null);
+    UI.setMoney(d.on ? { unit: d.cfg.unit, front: d.cfg.front, cash: d.cash } : null);
     return d;
   }
   // 창 하나: 자료를 받아 그리고, 일을 마치면 새 자료로 다시 그립니다.
@@ -63,10 +72,10 @@
         d = take(await QT.api(name, body));
       paint();
       QT.sfx(sound);
-      if (msg) QT.toast(msg + (d.cash !== before ? ` (${d.cash > before ? '+' : '−'}${num(Math.abs(d.cash - before))}${d.cfg.unit})` : ''));
+      if (msg) QT.toast(msg + (d.cash !== before ? ` (${d.cash > before ? '+' : '−'}${QT.money(d.cfg, Math.abs(d.cash - before))})` : ''));
     };
     UI.load(m, async () => {
-      take(await QT.api('wallet'));
+      take(await QT.api('wallet', view.fresh ? { market: 1 } : {}));
       paint();
     });
     return m;
@@ -132,7 +141,7 @@
         if (f)
           UI.form(f, async v => {
             const to = d.friends.find(x => x.uid === v.uid);
-            if (await UI.confirm('돈을 보낼까요?', `${to?.nick}에게 ${num(v.amt)}${d.cfg.unit}. 보낸 돈은 되돌릴 수 없습니다.`, '보내기'))
+            if (await UI.confirm('돈을 보낼까요?', `${to?.nick}에게 ${QT.money(d.cfg, v.amt)}. 보낸 돈은 되돌릴 수 없습니다.`, '보내기'))
               await act('send', { uid: v.uid, amt: v.amt, memo: v.memo }, `${to.nick}에게 보냈습니다.`);
           });
       }
@@ -152,8 +161,8 @@
                 a = Math.floor(+f.elements.amt.value);
               g.textContent =
                 a > 0 && p
-                  ? `${p.d}일 뒤 ${num(a + Math.round((a * p.r) / 100))}${QT.josa(d.cfg.unit, '을', '를')} 받습니다.`
-                  : `예금은 모두 합해 ${num(d.cfg.depMax)}${d.cfg.unit}까지 맡길 수 있습니다.`;
+                  ? `${p.d}일 뒤 ${QT.josa(QT.money(d.cfg, a + Math.round((a * p.r) / 100)), '을', '를')} 받습니다.`
+                  : `예금은 모두 합해 ${QT.money(d.cfg, d.cfg.depMax)}까지 맡길 수 있습니다.`;
             };
           f.oninput = say;
           UI.form(f, v => act('deposit', { amt: v.amt, days: v.days }, '예금했습니다.'));
@@ -192,7 +201,7 @@
               if (
                 await UI.confirm(
                   `${g.name}`,
-                  `${num(g.price)}${d.cfg.unit}에 살까요? 사고 나면 ${num(d.cash - g.price)}${QT.josa(d.cfg.unit, '이', '가')} 남습니다.`,
+                  `${QT.money(d.cfg, g.price)}에 살까요? 사고 나면 ${QT.josa(QT.money(d.cfg, d.cash - g.price), '이', '가')} 남습니다.`,
                   '사기',
                   false
                 )
@@ -234,6 +243,7 @@
     room(
       '거래소',
       {
+        fresh: true,
         html: d =>
           `${purse(d)}${
             d.stocks.length
@@ -242,9 +252,11 @@
                     const n = s.hist.at(-1),
                       gain = s.qty * s.price - s.cost,
                       can = s.open ? Math.floor(d.cash / s.price) : 0;
-                    return `<li data-s="${esc(s.stockId)}"><div class="shead"><div><h3>${esc(s.name)}</h3><p>${esc(s.desc)}</p></div>${W.spark(s.hist)}<div class="price"><strong>${won(s.price)}</strong>${W.change(s.hist)}</div></div>${n?.t ? `<p class="news">${esc(n.t)}</p>` : ''}${s.qty ? `<p>가진 주식 ${num(s.qty)}주 · 산 값 ${won(s.cost)} · <b class="${gain > 0 ? 'up' : gain < 0 ? 'down' : 'flat'}">${gain ? sign(gain) : '이익 없음'}</b></p>` : ''}<form class="trade"><label><span class="sr">${esc(s.name)} 수량</span><input type="number" name="qty" min="1" inputmode="numeric" placeholder="몇 주" required></label><button type="submit" class="main" ${can ? '' : 'disabled'}>사기</button><button type="button" class="ghost" data-sell ${s.qty ? '' : 'disabled'}>팔기</button><small>${s.open ? `${num(can)}주까지 살 수 있습니다` : '지금은 팔기만 할 수 있습니다'}</small><p class="err" role="alert"></p></form></li>`;
+                    return `<li data-s="${esc(s.stockId)}"><div class="shead"><div><h3>${esc(s.name)}</h3><p>${esc(s.desc)}</p></div>${W.spark(s.hist)}<div class="price"><strong>${won(s.price)}</strong>${W.change(s.hist)}</div></div>${W.real(s.real)}${n?.t ? `<p class="news">${esc(n.t)}</p>` : ''}${s.qty ? `<p>가진 주식 ${num(s.qty)}주 · 산 값 ${won(s.cost)} · <b class="${gain > 0 ? 'up' : gain < 0 ? 'down' : 'flat'}">${gain ? sign(gain) : '이익 없음'}</b></p>` : ''}<form class="trade"><label><span class="sr">${esc(s.name)} 수량</span><input type="number" name="qty" min="1" inputmode="numeric" placeholder="몇 주" required></label><button type="submit" class="main" ${can ? '' : 'disabled'}>사기</button><button type="button" class="ghost" data-sell ${s.qty ? '' : 'disabled'}>팔기</button><small>${s.open ? `${num(can)}주까지 살 수 있습니다` : '지금은 팔기만 할 수 있습니다'}</small><p class="err" role="alert"></p></form></li>`;
                   })
-                  .join('')}</ul><p class="keys">주가는 선생님이 소식과 함께 바꿉니다. 값이 내려가면 돈을 잃을 수 있습니다.</p>`
+                  .join(
+                    ''
+                  )}</ul><p class="keys">'실제' 표시가 있는 회사는 진짜 주식시장을 따라 움직이고, 나머지는 선생님이 소식과 함께 바꿉니다. 값이 내려가면 돈을 잃을 수 있습니다.</p>`
               : '<p class="empty">거래하는 회사가 없습니다.</p>'
           }`,
         bind(el, d, act) {
