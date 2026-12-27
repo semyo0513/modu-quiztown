@@ -1,0 +1,1693 @@
+/**
+ * 모두의 퀴즈타운 · 서버 (Google Apps Script)
+ * ⓒ 2026. 창순기획 Co. All rights reserved.
+ *
+ * 처음 한 번만: 편집기에서 setup 함수를 실행하고, 로그에 나온 "관리자 코드"로 교사 가입을 합니다.
+ * 구조: doPost → handle_ → ROUTES(동작 이름, 허용 역할, 잠금 여부) → 각 기능 함수
+ * 비밀 값(서명 키, 관리자 코드)은 코드가 아니라 스크립트 속성에만 저장합니다.
+ */
+
+/* ============ 1. 설정 ============ */
+var CFG = {
+  TOKEN_HOURS: 12, // 로그인 유지 시간
+  HASH_ROUNDS: 150, // 비밀번호 해시 반복
+  FILE_MB: 10, // 제출 파일 최대 크기
+  FILE_EXT: ['pdf', 'docx', 'pptx', 'hwp', 'hwpx', 'txt', 'zip', 'jpg', 'jpeg', 'png', 'mp3', 'm4a', 'mp4'],
+  MAX_Q: 40,
+  MIN_Q: 1,
+  STARS: 60,
+  ZONES: 9,
+  // 캐릭터 부품의 가장 큰 번호와, 별조각을 모아야 열리는 부품. js/avatar.js와 같아야 합니다.
+  AV_MAX: { s: 7, h: 11, e: 5, m: 4, b: 1, t: 6, p: 3, a: 8, g: 3, k: 4 },
+  AV_LOCK: { a: { 6: 10, 7: 20, 8: 30 }, k: { 3: 15, 4: 25 } },
+  MISSION_TYPES: ['텍스트입력형', '문서제출형', '음성제출형', '영상제출형', '링크제출형', '복합형'],
+  LINK_KINDS: ['영상', '오디오', 'PDF', '이미지', '링크']
+};
+
+/* ============ 2. 시트 구조: 키 → 시트에 보이는 제목 ============ */
+var TABLES = {
+  users: [
+    '회원',
+    {
+      uid: '회원ID',
+      role: '역할',
+      id: '아이디',
+      salt: '솔트',
+      hash: '암호값',
+      nick: '별명',
+      name: '이름',
+      school: '학교',
+      classId: '학급ID',
+      no: '번호',
+      groupId: '모둠ID',
+      status: '상태',
+      ver: '세션버전',
+      must: '암호변경',
+      avatar: '캐릭터',
+      stars: '별조각',
+      zones: '발견구역',
+      at: '가입일',
+      last: '최근접속'
+    }
+  ],
+  classes: [
+    '학급',
+    { classId: '학급ID', code: '참가코드', name: '학급이름', teacherId: '교사ID', open: '가입받기', auto: '자동승인', closed: '닫음', at: '만든날' }
+  ],
+  groups: ['모둠', { groupId: '모둠ID', classId: '학급ID', name: '모둠이름' }],
+  quizzes: [
+    '퀴즈',
+    {
+      quizId: '퀴즈ID',
+      teacherId: '교사ID',
+      title: '제목',
+      classIds: '학급ID들',
+      open: '공개',
+      wide: '넓게놓기',
+      qs: '문항',
+      gone: '삭제',
+      at: '고친날'
+    }
+  ],
+  progress: [
+    '퀴즈진행',
+    {
+      key: '진행ID',
+      quizId: '퀴즈ID',
+      uid: '회원ID',
+      classId: '학급ID',
+      score: '점수',
+      lamps: '켠등불',
+      done: '완주',
+      sec: '걸린초',
+      data: '기록',
+      at: '최근'
+    }
+  ],
+  missions: [
+    '미션',
+    {
+      missionId: '미션ID',
+      classId: '학급ID',
+      title: '제목',
+      desc: '설명',
+      type: '과제유형',
+      links: '자료',
+      points: '배점',
+      due: '마감',
+      after: '선행미션ID',
+      open: '공개',
+      src: '가져온곳',
+      gone: '삭제',
+      at: '만든날'
+    }
+  ],
+  subs: [
+    '제출',
+    {
+      subId: '제출ID',
+      missionId: '미션ID',
+      classId: '학급ID',
+      groupId: '모둠ID',
+      uid: '회원ID',
+      nick: '별명',
+      text: '내용',
+      link: '링크',
+      fileId: '파일ID',
+      fileName: '파일이름',
+      did: '내가한일',
+      status: '상태',
+      score: '점수',
+      memo: '메모',
+      at: '제출시각',
+      rat: '검수시각'
+    }
+  ],
+  chats: ['채팅', { at: '시각', classId: '학급ID', groupId: '모둠ID', uid: '회원ID', nick: '별명', text: '내용' }],
+  asks: ['도움요청', { askId: '요청ID', classId: '학급ID', uid: '회원ID', nick: '별명', text: '질문', reply: '답변', at: '시각', rat: '답변시각' }],
+  logs: ['로그', { at: '시각', who: '아이디', role: '역할', act: '동작', detail: '내용' }]
+};
+
+/* ============ 3. 동작 목록: [함수, 허용 역할, 잠금] ============
+ * 역할: '' 누구나, 'a' 로그인한 사람, 's' 학생, 't' 교사(관리자 포함), 'm' 관리자
+ * 잠금: 1 한 번에 하나씩 처리, 2 잠그지 않고 내 정보만 새로 읽기, 0 없음
+ *   (퀴즈·대화는 한 반이 동시에 누르므로 잠그지 않고, 자기 줄만 고치거나 끝에 덧붙입니다.) */
+function routes_() {
+  return {
+    ping: [
+      function () {
+        return { v: 2 };
+      },
+      '',
+      0
+    ],
+    login: [login_, '', 0],
+    signupTeacher: [signupTeacher_, '', 1],
+    signupStudent: [signupStudent_, '', 1],
+    classInfo: [classInfo_, '', 0],
+    me: [me_, 'a', 0],
+    changePw: [changePw_, 'a', 1],
+    saveAvatar: [saveAvatar_, 'a', 2],
+    saveWorld: [saveWorld_, 'a', 2],
+    sync: [sync_, 'a', 0],
+    quizStart: [quizStart_, 'a', 0],
+    answer: [answer_, 'a', 0],
+    quizFinish: [quizFinish_, 's', 0],
+    missions: [missions_, 's', 0],
+    submit: [submit_, 's', 1],
+    ranking: [ranking_, 'a', 0],
+    chatList: [chatList_, 'a', 0],
+    chatSend: [chatSend_, 's', 0],
+    ask: [ask_, 's', 1],
+    myAsks: [myAsks_, 's', 0],
+    tHome: [tHome_, 't', 0],
+    saveClass: [saveClass_, 't', 1],
+    classDetail: [classDetail_, 't', 0],
+    setStudent: [setStudent_, 't', 1],
+    bulkStudents: [bulkStudents_, 't', 1],
+    saveGroups: [saveGroups_, 't', 1],
+    notice: [notice_, 't', 0],
+    getQuiz: [getQuiz_, 't', 0],
+    saveQuiz: [saveQuiz_, 't', 1],
+    setQuiz: [setQuiz_, 't', 1],
+    quizStats: [quizStats_, 't', 0],
+    tMissions: [tMissions_, 't', 0],
+    saveMission: [saveMission_, 't', 1],
+    setMission: [setMission_, 't', 1],
+    importMissions: [importMissions_, 't', 1],
+    reviews: [reviews_, 't', 0],
+    review: [review_, 't', 1],
+    getFile: [getFile_, 't', 0],
+    asks: [asks_, 't', 0],
+    replyAsk: [replyAsk_, 't', 1],
+    teachers: [teachers_, 'm', 0],
+    setTeacher: [setTeacher_, 'm', 1]
+  };
+}
+
+function doGet() {
+  return out_({ ok: true, data: { app: '모두의 퀴즈타운', v: 2 } });
+}
+function doPost(e) {
+  var b;
+  try {
+    b = JSON.parse(e.postData.contents);
+  } catch (x) {
+    return out_({ ok: false, code: 'BAD', error: '요청을 읽을 수 없습니다.' });
+  }
+  return out_(handle_(b));
+}
+function out_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function handle_(b) {
+  MEM = {};
+  var lock = null;
+  try {
+    var R = routes_(),
+      r = Object.prototype.hasOwnProperty.call(R, b.action) ? R[b.action] : null;
+    if (!r) throw err_('BAD', '알 수 없는 요청입니다.');
+    var me = r[1] ? auth_(b.token) : null;
+    if (r[1] === 's' && me.role !== 'student') throw err_('DENY', '학생만 할 수 있습니다.');
+    if (r[1] === 't' && me.role !== 'teacher' && me.role !== 'admin') throw err_('DENY', '교사만 할 수 있습니다.');
+    if (r[1] === 'm' && me.role !== 'admin') throw err_('DENY', '관리자만 할 수 있습니다.');
+    if (r[2] === 1) {
+      lock = LockService.getScriptLock();
+      if (!lock.tryLock(25000)) {
+        lock = null;
+        throw err_('BUSY', '접속이 몰려 있습니다. 잠시 뒤 다시 눌러 주세요.');
+      }
+    }
+    if (r[2] && me) me = user_(me.uid, true); // 고치기 전에 최신 값으로 다시 읽기
+    return { ok: true, data: r[0](b, me) };
+  } catch (x) {
+    if (x && x.app) return { ok: false, code: x.code, error: x.message };
+    try {
+      console.error(b && b.action, x && x.stack);
+    } catch (y) {}
+    return { ok: false, code: 'ERR', error: '서버에서 문제가 생겼습니다. 잠시 뒤 다시 해 주세요.' };
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+function err_(code, msg) {
+  var e = new Error(msg);
+  e.app = true;
+  e.code = code;
+  return e;
+}
+
+/* ============ 4. 처음 설정 ============ */
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('퀴즈타운').addItem('처음 설정', 'setup').addItem('관리자 코드 보기', 'showAdminCode').addToUi();
+}
+function setup() {
+  Object.keys(TABLES).forEach(function (t) {
+    sheet_(t);
+  });
+  var P = PropertiesService.getScriptProperties();
+  if (!P.getProperty('SECRET')) P.setProperty('SECRET', Utilities.getUuid() + Utilities.getUuid());
+  if (
+    !P.getProperty('ADMIN_CODE') &&
+    !rows_('users').some(function (u) {
+      return u.role === 'admin';
+    })
+  )
+    P.setProperty('ADMIN_CODE', code_(10));
+  Logger.log('관리자 코드: ' + (P.getProperty('ADMIN_CODE') || '이미 사용했습니다'));
+}
+function showAdminCode() {
+  SpreadsheetApp.getUi().alert(
+    '관리자 코드',
+    PropertiesService.getScriptProperties().getProperty('ADMIN_CODE') || '이미 사용했거나 아직 설정하지 않았습니다.',
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+function secret_() {
+  var s = PropertiesService.getScriptProperties().getProperty('SECRET');
+  if (!s) throw err_('SETUP', '서버 설정이 끝나지 않았습니다. 편집기에서 setup을 한 번 실행하세요.');
+  return s;
+}
+
+/* ============ 5. 시트 읽고 쓰기 ============ */
+var MEM = {}; // 요청 한 번 동안만 쓰는 기억
+var ZW = '\u200B'; // 숫자·수식으로 바뀌지 않게 앞에 붙이는 보이지 않는 글자
+function keys_(t) {
+  return Object.keys(TABLES[t][1]);
+}
+function sheet_(t) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(),
+    s = ss.getSheetByName(TABLES[t][0]);
+  if (!s) {
+    s = ss.insertSheet(TABLES[t][0]);
+    var h = keys_(t).map(function (k) {
+      return TABLES[t][1][k];
+    });
+    s.getRange(1, 1, s.getMaxRows(), h.length).setNumberFormat('@');
+    s.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold').setBackground('#cfe2d0');
+    s.setFrozenRows(1);
+  }
+  return s;
+}
+function enc_(v) {
+  v = v === null || v === undefined ? '' : String(v);
+  return /^[\[{]/.test(v) ? v : /\d|^[=+\-@']|^(true|false)$/i.test(v) ? ZW + v : v;
+}
+function dec_(v) {
+  v = v === null || v === undefined ? '' : String(v);
+  return v.charAt(0) === ZW ? v.slice(1) : v;
+}
+function rows_(t) {
+  if (MEM[t]) return MEM[t];
+  var s = sheet_(t),
+    n = s.getLastRow(),
+    ks = keys_(t),
+    out = [];
+  if (n > 1)
+    s.getRange(2, 1, n - 1, ks.length)
+      .getValues()
+      .forEach(function (r, i) {
+        var o = { _r: i + 2 };
+        ks.forEach(function (k, j) {
+          o[k] = dec_(r[j]);
+        });
+        out.push(o);
+      });
+  return (MEM[t] = out);
+}
+function line_(t, o) {
+  return keys_(t).map(function (k) {
+    return enc_(o[k]);
+  });
+}
+function add_(t, o) {
+  var s = sheet_(t);
+  s.appendRow(line_(t, o));
+  o._r = s.getLastRow();
+  if (MEM[t]) MEM[t].push(o);
+  return o;
+}
+function set_(t, o, p) {
+  Object.keys(p).forEach(function (k) {
+    o[k] = p[k] === null || p[k] === undefined ? '' : String(p[k]);
+  });
+  sheet_(t)
+    .getRange(o._r, 1, 1, keys_(t).length)
+    .setValues([line_(t, o)]);
+  if (t === 'users') cache_().remove('u:' + o.uid);
+  if (t === 'quizzes') cache_().remove('q:' + o.quizId);
+  if (t === 'classes') cache_().remove('c:' + o.classId);
+  return o;
+}
+function find_(t, k, v) {
+  var a = rows_(t);
+  for (var i = 0; i < a.length; i++) if (a[i][k] === v) return a[i];
+  return null;
+}
+function filter_(t, f) {
+  return rows_(t).filter(f);
+}
+function cache_() {
+  return CacheService.getScriptCache();
+}
+// 자주 읽는 한 줄은 캐시에 두어 시트를 덜 읽습니다.
+function cached_(key, sec, make) {
+  var c = cache_(),
+    v = c.get(key);
+  if (v) return JSON.parse(v);
+  v = make();
+  if (v) {
+    var s = JSON.stringify(v);
+    if (s.length < 90000) c.put(key, s, sec);
+  }
+  return v;
+}
+function user_(uid, fresh) {
+  return fresh
+    ? find_('users', 'uid', uid)
+    : cached_('u:' + uid, 600, function () {
+        return find_('users', 'uid', uid);
+      });
+}
+function class_(id) {
+  return cached_('c:' + id, 600, function () {
+    return find_('classes', 'classId', id);
+  });
+}
+function quiz_(id) {
+  return cached_('q:' + id, 600, function () {
+    return find_('quizzes', 'quizId', id);
+  });
+}
+function log_(me, act, detail) {
+  add_('logs', { at: now_(), who: me ? me.id : '', role: me ? me.role : '', act: act, detail: String(detail || '').slice(0, 300) });
+}
+
+/* ============ 6. 공통 도구: 시간, 번호, 입력 검사 ============ */
+function now_() {
+  return Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss');
+}
+function newId_(p) {
+  return p + Utilities.getUuid().replace(/-/g, '').slice(0, 14);
+}
+function code_(n) {
+  // 헷갈리는 글자(0 O 1 I L)를 뺀 코드
+  var A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
+    h = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid()),
+    s = '';
+  for (var i = 0; i < n; i++) s += A.charAt(((h[i] + 256) % 256) % A.length);
+  return s;
+}
+function str_(v, max, label, need) {
+  v =
+    v === null || v === undefined
+      ? ''
+      : String(v)
+          .replace(/[\u0000-\u0008\u000B-\u001F\u200B]/g, '')
+          .trim();
+  if (need && !v) throw err_('INPUT', label + '을(를) 써 주세요.');
+  if (v.length > max) throw err_('INPUT', label + '은(는) ' + max + '자까지 쓸 수 있습니다.');
+  return v;
+}
+function int_(v, a, b, d) {
+  v = Math.round(Number(v));
+  return isFinite(v) ? Math.max(a, Math.min(b, v)) : d;
+}
+function json_(s, d) {
+  try {
+    return s ? JSON.parse(s) : d;
+  } catch (e) {
+    return d;
+  }
+}
+function url_(v, label) {
+  v = str_(v, 600, label || '링크');
+  if (v && !/^https:\/\/[^\s"'<>]+$/i.test(v)) throw err_('INPUT', '링크는 https:// 로 시작해야 합니다.');
+  return v;
+}
+function limit_(key, max, sec, msg) {
+  var c = cache_(),
+    n = Number(c.get(key) || 0);
+  if (n >= max) throw err_('LIMIT', msg);
+  c.put(key, String(n + 1), sec);
+}
+
+/* ============ 7. 로그인과 회원 ============ */
+function hash_(pw, salt) {
+  var k = secret_(),
+    h = Utilities.computeHmacSha256Signature(salt + ':' + pw, k);
+  for (var i = 0; i < CFG.HASH_ROUNDS; i++) h = Utilities.computeHmacSha256Signature(Utilities.base64Encode(h) + salt, k);
+  return Utilities.base64Encode(h);
+}
+function pwRule_(pw) {
+  pw = String(pw || '');
+  if (pw.length < 8 || pw.length > 64 || !/\d/.test(pw) || !/\D/.test(pw))
+    throw err_('INPUT', '비밀번호는 숫자와 글자를 섞어 8자 이상으로 정해 주세요.');
+  return pw;
+}
+function idRule_(id) {
+  id = String(id || '')
+    .trim()
+    .toLowerCase();
+  if (!/^[a-z0-9_-]{4,20}$/.test(id)) throw err_('INPUT', '아이디는 영어 소문자와 숫자로 4~20자여야 합니다.');
+  return id;
+}
+function same_(a, b) {
+  a = String(a);
+  b = String(b);
+  if (a.length !== b.length) return false;
+  var d = 0;
+  for (var i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+function sign_(s) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(s, secret_())).replace(/=+$/, '');
+}
+function token_(u) {
+  var p = [u.uid, u.ver, Date.now() + CFG.TOKEN_HOURS * 3600000].join('.');
+  return p + '.' + sign_(p);
+}
+function auth_(t) {
+  var a = String(t || '').split('.'),
+    bad = err_('AUTH', '다시 로그인해 주세요.');
+  if (a.length !== 4 || !same_(sign_(a.slice(0, 3).join('.')), a[3]) || Number(a[2]) < Date.now()) throw bad;
+  var u = user_(a[0]);
+  if (!u || u.status !== '승인' || String(u.ver) !== a[1]) throw bad;
+  return u;
+}
+function newUser_(o, pw) {
+  if (find_('users', 'id', o.id)) throw err_('INPUT', '이미 쓰고 있는 아이디입니다.');
+  var salt = Utilities.getUuid(),
+    u = { uid: newId_('u'), ver: '1', stars: '[]', zones: '[]', at: now_(), salt: salt, hash: hash_(pw, salt) };
+  Object.keys(o).forEach(function (k) {
+    u[k] = o[k];
+  });
+  return add_('users', u);
+}
+function login_(b) {
+  var id = String(b.id || '')
+      .trim()
+      .toLowerCase()
+      .slice(0, 40),
+    c = cache_(),
+    fk = 'f:' + id,
+    n = Number(c.get(fk) || 0);
+  if (n >= 6) throw err_('LIMIT', '여러 번 틀려 10분 동안 잠갔습니다.');
+  var u = find_('users', 'id', id),
+    ok = same_(hash_(String(b.pw || ''), u ? u.salt : 'none'), u ? u.hash : 'x');
+  if (!u || !ok) {
+    c.put(fk, String(n + 1), 600);
+    throw err_('AUTH', '아이디나 비밀번호가 맞지 않습니다.');
+  }
+  if (u.status === '대기')
+    throw err_('WAIT', u.role === 'student' ? '선생님이 승인하면 들어올 수 있습니다.' : '관리자가 승인하면 들어올 수 있습니다.');
+  if (u.status !== '승인') throw err_('DENY', '사용이 멈춘 계정입니다. 선생님께 문의하세요.');
+  c.remove(fk);
+  return { token: token_(u), me: pub_(u) };
+}
+// 화면에 보내도 되는 내 정보만 고릅니다.
+function pub_(u) {
+  var o = {
+    uid: u.uid,
+    role: u.role,
+    id: u.id,
+    nick: u.nick,
+    must: u.must === 'Y',
+    avatar: json_(u.avatar, null),
+    stars: json_(u.stars, []),
+    zones: json_(u.zones, [])
+  };
+  if (u.role === 'student') {
+    var c = class_(u.classId),
+      g = u.groupId ? find_('groups', 'groupId', u.groupId) : null;
+    o.classId = u.classId;
+    o.className = c ? c.name : '';
+    o.groupId = g ? g.groupId : '';
+    o.groupName = g ? g.name : '';
+    o.room = room_(u.classId);
+  }
+  return o;
+}
+function room_(classId) {
+  return sign_('room:' + classId).slice(0, 24);
+}
+function signupTeacher_(b) {
+  limit_('su:t', 60, 3600, '가입 신청이 너무 많습니다. 한 시간 뒤 다시 해 주세요.');
+  var P = PropertiesService.getScriptProperties(),
+    code = str_(b.code, 20, '관리자 코드').toUpperCase(),
+    real = P.getProperty('ADMIN_CODE'),
+    admin = false;
+  if (code) {
+    if (!real || !same_(code, real)) throw err_('INPUT', '관리자 코드가 맞지 않습니다.');
+    admin = true;
+  }
+  var u = newUser_(
+    {
+      id: idRule_(b.id),
+      role: admin ? 'admin' : 'teacher',
+      nick: str_(b.nick, 10, '표시 이름', true),
+      name: str_(b.name, 20, '이름', true),
+      school: str_(b.school, 30, '학교', true),
+      status: admin ? '승인' : '대기'
+    },
+    pwRule_(b.pw)
+  );
+  if (admin) P.deleteProperty('ADMIN_CODE'); // 한 번만 쓸 수 있음
+  log_(u, '교사 가입', u.status);
+  return { status: u.status };
+}
+function classByCode_(code) {
+  code = String(code || '')
+    .trim()
+    .toUpperCase();
+  var c = /^[A-Z0-9]{6}$/.test(code) ? find_('classes', 'code', code) : null;
+  if (!c || c.closed === 'Y') throw err_('INPUT', '참가 코드를 다시 확인해 주세요.');
+  return c;
+}
+function classInfo_(b) {
+  limit_('ci', 600, 600, '잠시 뒤 다시 해 주세요.');
+  var c = classByCode_(b.code);
+  return { name: c.name, open: c.open === 'Y' };
+}
+function signupStudent_(b) {
+  limit_('su:s', 400, 3600, '가입이 몰려 있습니다. 잠시 뒤 다시 해 주세요.');
+  var c = classByCode_(b.code);
+  if (c.open !== 'Y') throw err_('DENY', '지금은 가입을 받지 않는 학급입니다.');
+  if (b.agree !== true) throw err_('INPUT', '개인정보 안내를 확인해 주세요.');
+  var u = newUser_(
+    {
+      id: idRule_(b.id),
+      role: 'student',
+      nick: str_(b.nick, 8, '별명', true),
+      classId: c.classId,
+      no: String(int_(b.no, 1, 99, 0) || ''),
+      status: c.auto === 'Y' ? '승인' : '대기'
+    },
+    pwRule_(b.pw)
+  );
+  if (!u.no) set_('users', u, { no: '' });
+  log_(u, '학생 가입', c.name + ' ' + u.status);
+  return { status: u.status, className: c.name };
+}
+function me_(b, me) {
+  var o = { me: pub_(me) };
+  if (me.role === 'student') {
+    o.quizzes = filter_('quizzes', function (q) {
+      return q.gone !== 'Y' && q.open === 'Y' && q.classIds.split(',').indexOf(me.classId) >= 0;
+    }).map(function (q) {
+      var p = find_('progress', 'key', q.quizId + ':' + me.uid);
+      return {
+        quizId: q.quizId,
+        title: q.title,
+        n: json_(q.qs, []).length,
+        score: p ? Number(p.score) : 0,
+        lamps: p ? Number(p.lamps) : 0,
+        done: !!p && p.done === 'Y'
+      };
+    });
+    if (me.last.slice(0, 13) !== now_().slice(0, 13)) set_('users', find_('users', 'uid', me.uid), { last: now_() });
+  }
+  return o;
+}
+function changePw_(b, me) {
+  if (!same_(hash_(String(b.old || ''), me.salt), me.hash)) throw err_('INPUT', '지금 비밀번호가 맞지 않습니다.');
+  var salt = Utilities.getUuid();
+  set_('users', me, { salt: salt, hash: hash_(pwRule_(b.pw), salt), ver: Number(me.ver) + 1, must: '' });
+  log_(me, '비밀번호 변경', '');
+  return { token: token_(me) };
+}
+function saveAvatar_(b, me) {
+  var a = b.avatar || {},
+    o = {},
+    n = json_(me.stars, []).length;
+  Object.keys(CFG.AV_MAX).forEach(function (k) {
+    o[k] = int_(a[k], 0, CFG.AV_MAX[k], 0);
+    var need = CFG.AV_LOCK[k] && CFG.AV_LOCK[k][o[k]];
+    if (need && me.role === 'student' && n < need) throw err_('DENY', '별조각 ' + need + '개를 모으면 쓸 수 있는 꾸미기입니다.');
+  });
+  ['hc', 'tc', 'pc', 'sc', 'ac', 'kc'].forEach(function (k) {
+    o[k] = /^#[0-9a-f]{6}$/i.test(a[k]) ? a[k].toLowerCase() : '#27505c';
+  });
+  o.z = int_(a.z, 88, 112, 100);
+  o.w = int_(a.w, 88, 114, 100);
+  var p = { avatar: JSON.stringify(o) };
+  if (b.nick !== undefined) p.nick = str_(b.nick, me.role === 'student' ? 8 : 10, '별명', true);
+  set_('users', me, p);
+  return { avatar: o, nick: me.nick };
+}
+function saveWorld_(b, me) {
+  // 별조각과 발견한 구역은 더하기만 됩니다.
+  function merge(old, add, max) {
+    var s = {};
+    old.concat(Array.isArray(add) ? add : []).forEach(function (v) {
+      v = Number(v);
+      if (v === Math.floor(v) && v >= 0 && v < max) s[v] = 1;
+    });
+    return Object.keys(s).map(Number);
+  }
+  var st = merge(json_(me.stars, []), b.stars, CFG.STARS),
+    zo = merge(json_(me.zones, []), b.zones, CFG.ZONES);
+  set_('users', me, { stars: JSON.stringify(st), zones: JSON.stringify(zo) });
+  return { stars: st, zones: zo };
+}
+
+/* ============ 8. 같은 마을에 있는 친구 위치와 알림 (캐시만 사용) ============ */
+function sync_(b, me) {
+  var room = me.role === 'student' ? me.classId : String(b.classId || '');
+  if (me.role !== 'student') own_(me, room);
+  var c = cache_(),
+    rk = 'r:' + room,
+    ids = json_(c.get(rk), []);
+  if (b.x !== undefined && !b.off) {
+    c.put(
+      'p:' + room + ':' + me.uid,
+      JSON.stringify({
+        u: me.uid,
+        n: me.nick,
+        r: me.role === 'student' ? 0 : 1,
+        g: me.groupId || '',
+        a: json_(me.avatar, null),
+        x: int_(b.x, 0, 9999, 0),
+        y: int_(b.y, 0, 9999, 0),
+        d: int_(b.d, 0, 3, 0),
+        s: int_(b.s, 0, 20, 0),
+        t: Date.now()
+      }),
+      25
+    );
+    if (ids.indexOf(me.uid) < 0) {
+      ids.push(me.uid);
+      c.put(rk, JSON.stringify(ids.slice(-120)), 21600);
+    }
+  }
+  var got = ids.length
+      ? c.getAll(
+          ids.map(function (i) {
+            return 'p:' + room + ':' + i;
+          })
+        )
+      : {},
+    list = [];
+  Object.keys(got).forEach(function (k) {
+    var p = json_(got[k], null);
+    if (p && p.u !== me.uid) list.push(p);
+  });
+  return { list: list, notice: json_(c.get('n:' + room), null) };
+}
+function notice_(b, me) {
+  own_(me, b.classId);
+  var n = { id: newId_('n'), text: str_(b.text, 80, '알림'), by: me.nick };
+  if (b.gather) {
+    n.x = int_(b.x, 0, 9999, 0);
+    n.y = int_(b.y, 0, 9999, 0);
+  }
+  if (!n.text && !b.gather) throw err_('INPUT', '알림을 써 주세요.');
+  cache_().put('n:' + b.classId, JSON.stringify(n), 90);
+  return n;
+}
+
+/* ============ 9. 퀴즈: 정답은 학생 화면으로 보내지 않고 서버에서 채점 ============ */
+function norm_(s) {
+  return String(s).replace(/\s+/g, '').toLowerCase();
+}
+function check_(q, v) {
+  return q.t === 'ox'
+    ? v === q.a
+    : q.t === 'short'
+      ? !!norm_(v) &&
+        String(q.a)
+          .split('/')
+          .some(function (a) {
+            return norm_(a) === norm_(v);
+          })
+      : Number(v) === Number(q.a);
+}
+function ansText_(q) {
+  return q.t === 'ox' || q.t === 'short' ? q.a : q.o[q.a];
+}
+function quizFor_(me, id) {
+  var q = quiz_(String(id || ''));
+  if (!q || q.gone === 'Y') throw err_('INPUT', '없는 퀴즈입니다.');
+  if (me.role === 'student' ? q.open !== 'Y' || q.classIds.split(',').indexOf(me.classId) < 0 : me.role !== 'admin' && q.teacherId !== me.uid)
+    throw err_('DENY', '열려 있지 않은 퀴즈입니다.');
+  return q;
+}
+function quizStart_(b, me) {
+  var q = quizFor_(me, b.quizId),
+    qs = json_(q.qs, []),
+    res = {},
+    sec = 0,
+    score = 0;
+  if (me.role === 'student') {
+    var key = q.quizId + ':' + me.uid,
+      p = find_('progress', 'key', key);
+    if (!p)
+      p = add_('progress', {
+        key: key,
+        quizId: q.quizId,
+        uid: me.uid,
+        classId: me.classId,
+        score: '0',
+        lamps: '0',
+        done: '',
+        sec: '0',
+        data: '{}',
+        at: now_()
+      });
+    else if (b.again && p.done === 'Y') set_('progress', p, { score: 0, lamps: 0, done: '', sec: 0, data: '{}', at: now_() });
+    var d = json_(p.data, {});
+    sec = Number(p.sec);
+    score = Number(p.score);
+    qs.forEach(function (x) {
+      var r = d[x.id];
+      if (r) res[x.id] = r.end ? { n: r.n, ok: r.ok, end: true, w: r.w, a: ansText_(x), x: x.x } : { n: r.n, w: r.w, h: x.h };
+    });
+  }
+  return {
+    quizId: q.quizId,
+    title: q.title,
+    wide: q.wide === 'Y',
+    res: res,
+    sec: sec,
+    score: score,
+    qs: qs.map(function (x) {
+      return { id: x.id, t: x.t, q: x.q, o: x.o };
+    })
+  };
+}
+function answer_(b, me) {
+  var q = quizFor_(me, b.quizId),
+    x = json_(q.qs, []).filter(function (y) {
+      return y.id === b.qid;
+    })[0];
+  if (!x) throw err_('INPUT', '없는 문제입니다.');
+  var v = str_(b.v, 100, '답', true),
+    p = null,
+    d = {},
+    r;
+  if (me.role === 'student') {
+    p = find_('progress', 'key', q.quizId + ':' + me.uid);
+    if (!p) throw err_('INPUT', '퀴즈를 먼저 시작해 주세요.');
+    d = json_(p.data, {});
+  } else d[x.id] = { n: int_(b.n, 0, 1, 0), w: [] }; // 교사의 시험 삼아 풀기: 저장하지 않음
+  r = d[x.id] || { n: 0, w: [] };
+  if (r.end) throw err_('INPUT', '이미 푼 문제입니다.');
+  var ok = check_(x, v);
+  r.n++;
+  if (!ok) r.w.push(v.slice(0, 40));
+  if (ok || r.n >= 2 || x.t === 'ox') {
+    r.end = true;
+    r.ok = ok;
+    r.p = ok ? (r.n === 1 ? 100 : 50) : 0;
+  }
+  d[x.id] = r;
+  var ks = Object.keys(d),
+    score = ks.reduce(function (s, k) {
+      return s + (d[k].p || 0);
+    }, 0),
+    lamps = ks.filter(function (k) {
+      return d[k].end;
+    }).length;
+  if (p)
+    set_('progress', p, {
+      data: JSON.stringify(d),
+      score: score,
+      lamps: lamps,
+      sec: int_(b.sec, Number(p.sec) || 0, 86400, Number(p.sec) || 0),
+      at: now_()
+    });
+  return r.end
+    ? { end: true, ok: ok, p: r.p, n: r.n, w: r.w, a: ansText_(x), x: x.x, score: score }
+    : { end: false, ok: false, n: r.n, w: r.w, h: x.h };
+}
+function quizFinish_(b, me) {
+  var q = quizFor_(me, b.quizId),
+    p = find_('progress', 'key', q.quizId + ':' + me.uid),
+    qs = json_(q.qs, []);
+  var d = p ? json_(p.data, {}) : {};
+  if (
+    !p ||
+    qs.some(function (x) {
+      return !d[x.id] || !d[x.id].end;
+    })
+  )
+    throw err_('INPUT', '아직 켜지 않은 등불이 있습니다.');
+  if (p.done !== 'Y') set_('progress', p, { done: 'Y', sec: int_(b.sec, 0, 86400, 0), at: now_() });
+  return {
+    score: Number(p.score),
+    sec: Number(p.sec),
+    first: qs.filter(function (x) {
+      return d[x.id].ok && d[x.id].n === 1;
+    }).length,
+    n: qs.length,
+    review: qs
+      .filter(function (x) {
+        return !(d[x.id].ok && d[x.id].n === 1);
+      })
+      .map(function (x) {
+        return { q: x.q, a: ansText_(x), x: x.x };
+      })
+  };
+}
+
+/* ============ 10. 미션 교실: 미션, 제출, 랭킹, 모둠 대화, 도움 요청 ============ */
+function latest_(classId) {
+  // 모둠별·미션별 가장 최근 제출
+  var m = {};
+  filter_('subs', function (s) {
+    return s.classId === classId;
+  }).forEach(function (s) {
+    m[s.groupId + ':' + s.missionId] = s;
+  });
+  return m;
+}
+function missions_(b, me) {
+  var last = latest_(me.classId),
+    all = filter_('missions', function (m) {
+      return m.classId === me.classId && m.gone !== 'Y' && m.open === 'Y';
+    });
+  return {
+    groupId: me.groupId,
+    list: all.map(function (m) {
+      var s = last[me.groupId + ':' + m.missionId],
+        pre = m.after
+          ? all.filter(function (x) {
+              return x.missionId === m.after;
+            })[0]
+          : null,
+        ps = pre ? last[me.groupId + ':' + pre.missionId] : null;
+      return {
+        missionId: m.missionId,
+        title: m.title,
+        desc: m.desc,
+        type: m.type,
+        links: json_(m.links, []),
+        points: Number(m.points),
+        due: m.due,
+        late: !!m.due && m.due < now_().slice(0, 16),
+        lock: pre && (!ps || ps.status !== '승인') ? pre.title : '',
+        state: s ? s.status : '대기',
+        score: s ? Number(s.score) || 0 : 0,
+        memo: s ? s.memo : '',
+        by: s ? s.nick : '',
+        at: s ? s.at : ''
+      };
+    })
+  };
+}
+function submit_(b, me) {
+  if (!me.groupId) throw err_('DENY', '모둠이 아직 없습니다. 선생님께 모둠을 정해 달라고 하세요.');
+  var m = missions_(b, me).list.filter(function (x) {
+    return x.missionId === b.missionId;
+  })[0];
+  if (!m) throw err_('INPUT', '없는 미션입니다.');
+  if (m.lock) throw err_('DENY', "'" + m.lock + "' 미션을 먼저 끝내야 합니다.");
+  if (m.late) throw err_('DENY', '마감이 지났습니다.');
+  if (m.state === '검수대기' || m.state === '승인') throw err_('DENY', '이미 제출한 미션입니다.');
+  limit_('sb:' + me.uid, 10, 300, '제출이 너무 잦습니다. 5분 뒤 다시 해 주세요.');
+  var text = str_(b.text, 5000, '내용'),
+    link = url_(b.link),
+    f = b.file,
+    s = {
+      subId: newId_('s'),
+      missionId: m.missionId,
+      classId: me.classId,
+      groupId: me.groupId,
+      uid: me.uid,
+      nick: me.nick,
+      text: text,
+      link: link,
+      did: str_(b.did, 100, '내가 한 일', true),
+      status: '검수대기',
+      score: '',
+      memo: '',
+      at: now_()
+    };
+  if (f) {
+    var name = str_(f.name, 80, '파일 이름', true).replace(/[\\\/:*?"<>|]/g, '_'),
+      ext = name.split('.').pop().toLowerCase(),
+      data = String(f.data || '');
+    if (CFG.FILE_EXT.indexOf(ext) < 0) throw err_('INPUT', '올릴 수 없는 파일 형식입니다.');
+    if (data.length * 0.75 > CFG.FILE_MB * 1048576)
+      throw err_('INPUT', '파일은 ' + CFG.FILE_MB + 'MB까지 올릴 수 있습니다. 큰 파일은 링크로 내 주세요.');
+    var mime = /^[\w.+-]+\/[\w.+-]+$/.test(f.mime) ? f.mime : 'application/octet-stream';
+    s.fileId = folder_(me)
+      .createFile(Utilities.newBlob(Utilities.base64Decode(data), mime, me.nick + '_' + name))
+      .getId();
+    s.fileName = name; // 공유하지 않음: 교사가 앱에서만 열람
+  }
+  if (!text && !link && !s.fileId) throw err_('INPUT', '낼 내용이 없습니다.');
+  add_('subs', s);
+  log_(me, '미션 제출', m.title);
+  return { state: '검수대기' };
+}
+function folder_(me) {
+  var P = PropertiesService.getScriptProperties(),
+    id = P.getProperty('FOLDER'),
+    root;
+  try {
+    root = id ? DriveApp.getFolderById(id) : null;
+  } catch (e) {
+    root = null;
+  }
+  if (!root) {
+    root = DriveApp.createFolder('퀴즈타운 제출물');
+    P.setProperty('FOLDER', root.getId());
+  }
+  function sub(p, n) {
+    var it = p.getFoldersByName(n);
+    return it.hasNext() ? it.next() : p.createFolder(n);
+  }
+  var g = find_('groups', 'groupId', me.groupId);
+  return sub(sub(root, class_(me.classId).name), g ? g.name : '모둠 없음');
+}
+function ranking_(b, me) {
+  var id = me.role === 'student' ? me.classId : String(b.classId || '');
+  if (me.role !== 'student') own_(me, id);
+  return cached_('rk:' + id, 15, function () {
+    var sc = {},
+      dn = {},
+      lp = {},
+      who = {};
+    filter_('subs', function (s) {
+      return s.classId === id && s.status === '승인';
+    }).forEach(function (s) {
+      sc[s.groupId] = (sc[s.groupId] || 0) + (Number(s.score) || 0);
+      dn[s.groupId] = (dn[s.groupId] || 0) + 1;
+    });
+    filter_('users', function (u) {
+      return u.classId === id && u.status === '승인';
+    }).forEach(function (u) {
+      who[u.uid] = u.groupId;
+    });
+    filter_('progress', function (p) {
+      return p.classId === id;
+    }).forEach(function (p) {
+      var g = who[p.uid];
+      if (g) lp[g] = (lp[g] || 0) + Number(p.lamps);
+    });
+    return {
+      list: filter_('groups', function (g) {
+        return g.classId === id;
+      })
+        .map(function (g) {
+          return { groupId: g.groupId, name: g.name, score: sc[g.groupId] || 0, done: dn[g.groupId] || 0, lamps: lp[g.groupId] || 0 };
+        })
+        .sort(function (a, c) {
+          return c.score - a.score || c.lamps - a.lamps;
+        })
+    };
+  });
+}
+function chatOf_(gid) {
+  return (
+    cached_('ch:' + gid, 60, function () {
+      return filter_('chats', function (c) {
+        return c.groupId === gid;
+      })
+        .slice(-60)
+        .map(function (c) {
+          return { at: c.at, u: c.uid, n: c.nick, t: c.text };
+        });
+    }) || []
+  );
+}
+function chatList_(b, me) {
+  var gid = me.role === 'student' ? me.groupId : String(b.groupId || '');
+  if (!gid) return { list: [], members: [] };
+  if (me.role !== 'student') {
+    var g = find_('groups', 'groupId', gid);
+    own_(me, g ? g.classId : '');
+  }
+  return { list: chatOf_(gid) };
+}
+function chatSend_(b, me) {
+  if (!me.groupId) throw err_('DENY', '모둠이 아직 없습니다.');
+  limit_('cs:' + me.uid, 20, 60, '조금 천천히 보내 주세요.');
+  var t = str_(b.text, 200, '내용', true),
+    l = chatOf_(me.groupId),
+    at = now_();
+  add_('chats', { at: at, classId: me.classId, groupId: me.groupId, uid: me.uid, nick: me.nick, text: t });
+  l.push({ at: at, u: me.uid, n: me.nick, t: t });
+  l = l.slice(-60);
+  cache_().put('ch:' + me.groupId, JSON.stringify(l), 60);
+  return { list: l };
+}
+function ask_(b, me) {
+  limit_('as:' + me.uid, 5, 600, '질문은 10분에 5개까지 보낼 수 있습니다.');
+  add_('asks', { askId: newId_('a'), classId: me.classId, uid: me.uid, nick: me.nick, text: str_(b.text, 300, '질문', true), reply: '', at: now_() });
+  return myAsks_(b, me);
+}
+function askPub_(a) {
+  return { askId: a.askId, nick: a.nick, text: a.text, reply: a.reply, at: a.at };
+}
+function myAsks_(b, me) {
+  return {
+    list: filter_('asks', function (a) {
+      return a.uid === me.uid;
+    })
+      .slice(-10)
+      .reverse()
+      .map(askPub_)
+  };
+}
+
+/* ============ 11. 교사: 학급, 학생, 모둠 ============ */
+function own_(me, classId) {
+  // 내 학급인지 확인 (관리자는 모두)
+  var c = classId ? class_(String(classId)) : null;
+  if (!c || (me.role !== 'admin' && c.teacherId !== me.uid)) throw err_('DENY', '내 학급이 아닙니다.');
+  return c;
+}
+function myClasses_(me) {
+  return filter_('classes', function (c) {
+    return c.closed !== 'Y' && (me.role === 'admin' || c.teacherId === me.uid);
+  });
+}
+function tHome_(b, me) {
+  var cs = myClasses_(me),
+    ids = cs.map(function (c) {
+      return c.classId;
+    }),
+    us = filter_('users', function (u) {
+      return u.role === 'student' && ids.indexOf(u.classId) >= 0;
+    });
+  return {
+    me: pub_(me),
+    classes: cs.map(function (c) {
+      return {
+        classId: c.classId,
+        name: c.name,
+        code: c.code,
+        open: c.open === 'Y',
+        auto: c.auto === 'Y',
+        room: room_(c.classId),
+        n: us.filter(function (u) {
+          return u.classId === c.classId && u.status === '승인';
+        }).length,
+        wait: us.filter(function (u) {
+          return u.classId === c.classId && u.status === '대기';
+        }).length
+      };
+    }),
+    quizzes: filter_('quizzes', function (q) {
+      return q.gone !== 'Y' && (me.role === 'admin' || q.teacherId === me.uid);
+    }).map(function (q) {
+      return {
+        quizId: q.quizId,
+        title: q.title,
+        n: json_(q.qs, []).length,
+        open: q.open === 'Y',
+        wide: q.wide === 'Y',
+        classIds: q.classIds ? q.classIds.split(',') : []
+      };
+    }),
+    todo: {
+      subs: filter_('subs', function (s) {
+        return s.status === '검수대기' && ids.indexOf(s.classId) >= 0;
+      }).length,
+      asks: filter_('asks', function (a) {
+        return !a.reply && ids.indexOf(a.classId) >= 0;
+      }).length,
+      teachers:
+        me.role === 'admin'
+          ? filter_('users', function (u) {
+              return u.role === 'teacher' && u.status === '대기';
+            }).length
+          : 0
+    }
+  };
+}
+function saveClass_(b, me) {
+  var p = { name: str_(b.name, 20, '학급 이름', true), open: b.open ? 'Y' : 'N', auto: b.auto ? 'Y' : 'N' },
+    c;
+  if (b.classId) {
+    own_(me, b.classId);
+    c = find_('classes', 'classId', b.classId);
+    if (b.close) p.closed = 'Y';
+    if (b.newCode) p.code = freeCode_();
+    set_('classes', c, p);
+  } else {
+    p.classId = newId_('c');
+    p.code = freeCode_();
+    p.teacherId = me.uid;
+    p.at = now_();
+    c = add_('classes', p);
+  }
+  log_(me, '학급 저장', c.name);
+  return { classId: c.classId, code: c.code };
+}
+function freeCode_() {
+  for (var i = 0; i < 20; i++) {
+    var c = code_(6);
+    if (!find_('classes', 'code', c)) return c;
+  }
+  throw err_('ERR', '코드를 만들지 못했습니다.');
+}
+function classDetail_(b, me) {
+  var c = own_(me, b.classId);
+  return {
+    classId: c.classId,
+    groups: filter_('groups', function (g) {
+      return g.classId === c.classId;
+    }).map(function (g) {
+      return { groupId: g.groupId, name: g.name };
+    }),
+    students: filter_('users', function (u) {
+      return u.role === 'student' && u.classId === c.classId && u.status !== '삭제';
+    })
+      .map(function (u) {
+        return {
+          uid: u.uid,
+          id: u.id,
+          nick: u.nick,
+          no: u.no,
+          status: u.status,
+          groupId: u.groupId,
+          last: u.last,
+          stars: json_(u.stars, []).length,
+          avatar: json_(u.avatar, null)
+        };
+      })
+      .sort(function (x, y) {
+        return (Number(x.no) || 999) - (Number(y.no) || 999);
+      })
+  };
+}
+function setStudent_(b, me) {
+  var ids = (Array.isArray(b.uids) ? b.uids : [b.uid]).slice(0, 100),
+    out = [];
+  ids.forEach(function (id) {
+    var u = find_('users', 'uid', String(id));
+    if (!u || u.role !== 'student') throw err_('INPUT', '없는 학생입니다.');
+    own_(me, u.classId);
+    if (b.op === 'approve') set_('users', u, { status: '승인' });
+    else if (b.op === 'block') set_('users', u, { status: '멈춤', ver: Number(u.ver) + 1 });
+    else if (b.op === 'group') {
+      var g = b.groupId ? find_('groups', 'groupId', b.groupId) : null;
+      if (b.groupId && (!g || g.classId !== u.classId)) throw err_('INPUT', '없는 모둠입니다.');
+      set_('users', u, { groupId: g ? g.groupId : '' });
+    } else if (b.op === 'resetPw') {
+      var pw = temp_(),
+        salt = Utilities.getUuid();
+      set_('users', u, { salt: salt, hash: hash_(pw, salt), ver: Number(u.ver) + 1, must: 'Y' });
+      out.push({ id: u.id, nick: u.nick, pw: pw });
+    } else if (b.op === 'delete')
+      set_('users', u, {
+        status: '삭제',
+        id: '삭제-' + u.uid,
+        nick: '삭제한 학생',
+        name: '',
+        no: '',
+        salt: '',
+        hash: '',
+        avatar: '',
+        groupId: '',
+        ver: Number(u.ver) + 1
+      });
+    else throw err_('INPUT', '알 수 없는 작업입니다.');
+  });
+  log_(me, '학생 ' + b.op, ids.length + '명');
+  return { list: out };
+}
+function temp_() {
+  return code_(6).toLowerCase() + int_(Math.random() * 90 + 10, 10, 99, 37);
+}
+function bulkStudents_(b, me) {
+  // 번호만으로 계정을 한꺼번에 만들고 임시 비밀번호를 한 번만 보여 줌
+  var c = own_(me, b.classId),
+    a = int_(b.from, 1, 99, 1),
+    z = int_(b.to, 1, 99, 0),
+    out = [];
+  if (z < a || z - a > 39) throw err_('INPUT', '한 번에 40명까지 만들 수 있습니다.');
+  for (var i = a; i <= z; i++) {
+    var id = c.code.toLowerCase() + ('0' + i).slice(-2);
+    if (find_('users', 'id', id)) continue;
+    var pw = temp_();
+    newUser_({ id: id, role: 'student', nick: i + '번', classId: c.classId, no: String(i), status: '승인', must: 'Y' }, pw);
+    out.push({ id: id, nick: i + '번', pw: pw });
+  }
+  log_(me, '학생 계정 만들기', out.length + '명');
+  return { list: out };
+}
+function saveGroups_(b, me) {
+  // 이름을 넘기면 만들고, n을 넘기면 승인된 학생을 고르게 섞어 나눔
+  var c = own_(me, b.classId),
+    have = filter_('groups', function (g) {
+      return g.classId === c.classId;
+    });
+  if (b.name) add_('groups', { groupId: newId_('g'), classId: c.classId, name: str_(b.name, 12, '모둠 이름', true) });
+  if (b.rename) {
+    var g = have.filter(function (x) {
+      return x.groupId === b.rename;
+    })[0];
+    if (!g) throw err_('INPUT', '없는 모둠입니다.');
+    set_('groups', g, { name: str_(b.to, 12, '모둠 이름', true) });
+  }
+  if (b.n) {
+    var n = int_(b.n, 2, 10, 6);
+    while (have.length < n) have.push(add_('groups', { groupId: newId_('g'), classId: c.classId, name: have.length + 1 + '모둠' }));
+    var us = filter_('users', function (u) {
+      return u.role === 'student' && u.classId === c.classId && u.status === '승인';
+    });
+    for (var i = us.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1)),
+        t = us[i];
+      us[i] = us[j];
+      us[j] = t;
+    }
+    us.forEach(function (u, k) {
+      set_('users', u, { groupId: have[k % n].groupId });
+    });
+  }
+  log_(me, '모둠 저장', c.name);
+  return classDetail_(b, me);
+}
+
+/* ============ 12. 교사: 퀴즈 ============ */
+function getQuiz_(b, me) {
+  var q = quizFor_(me, b.quizId);
+  return {
+    quizId: q.quizId,
+    title: q.title,
+    wide: q.wide === 'Y',
+    open: q.open === 'Y',
+    classIds: q.classIds ? q.classIds.split(',') : [],
+    qs: json_(q.qs, [])
+  };
+}
+function cleanQ_(q, i) {
+  var L = i + 1 + '번 문제: ',
+    t = q.t,
+    o = (Array.isArray(q.o) ? q.o : [])
+      .map(function (s) {
+        return str_(s, 200, '보기');
+      })
+      .filter(String),
+    a = q.a;
+  if (['ox', 'mc', 'short', 'find'].indexOf(t) < 0) throw err_('INPUT', L + '유형을 고르세요.');
+  if (t === 'ox') {
+    o = [];
+    if (a !== 'O' && a !== 'X') throw err_('INPUT', L + '정답은 O 또는 X입니다.');
+  } else if (t === 'short') {
+    o = [];
+    a = str_(a, 100, '정답');
+    if (!norm_(a.replace(/\//g, ''))) throw err_('INPUT', L + '정답을 쓰세요.');
+  } else {
+    if (o.length < 2 || o.length > 8) throw err_('INPUT', L + '보기나 문장은 2~8개여야 합니다.');
+    a = Number(a);
+    if (a !== Math.floor(a) || a < 0 || a >= o.length) throw err_('INPUT', L + '정답 번호를 확인하세요.');
+  }
+  return {
+    id: /^[\w-]{1,20}$/.test(q.id) ? q.id : newId_('q'),
+    t: t,
+    q: str_(q.q, 600, L + '문제', true),
+    o: o,
+    a: a,
+    h: str_(q.h, 200, '힌트'),
+    x: str_(q.x, 400, '해설')
+  };
+}
+function saveQuiz_(b, me) {
+  var qs = (Array.isArray(b.qs) ? b.qs : []).map(cleanQ_),
+    seen = {};
+  if (qs.length < CFG.MIN_Q || qs.length > CFG.MAX_Q) throw err_('INPUT', '문제는 ' + CFG.MIN_Q + '~' + CFG.MAX_Q + '개여야 합니다.');
+  qs.forEach(function (q) {
+    if (seen[q.id]) q.id = newId_('q');
+    seen[q.id] = 1;
+  });
+  var js = JSON.stringify(qs);
+  if (js.length > 45000) throw err_('INPUT', '글이 너무 깁니다. 퀴즈를 둘로 나눠 주세요.');
+  var ids = (b.classIds || []).map(function (c) {
+      own_(me, c);
+      return c;
+    }),
+    p = {
+      title: str_(b.title, 40, '퀴즈 제목', true),
+      classIds: ids.join(','),
+      open: b.open ? 'Y' : 'N',
+      wide: b.wide ? 'Y' : 'N',
+      qs: js,
+      at: now_()
+    },
+    q;
+  if (b.quizId) {
+    quizFor_(me, b.quizId);
+    q = set_('quizzes', find_('quizzes', 'quizId', b.quizId), p);
+  } else {
+    p.quizId = newId_('z');
+    p.teacherId = me.uid;
+    q = add_('quizzes', p);
+  }
+  log_(me, '퀴즈 저장', q.title);
+  return { quizId: q.quizId };
+}
+function setQuiz_(b, me) {
+  var q = find_('quizzes', 'quizId', String(b.quizId));
+  if (!q || (me.role !== 'admin' && q.teacherId !== me.uid)) throw err_('DENY', '내 퀴즈가 아닙니다.');
+  set_('quizzes', q, b.op === 'delete' ? { gone: 'Y', open: 'N' } : b.op === 'restore' ? { gone: '' } : { open: b.op === 'open' ? 'Y' : 'N' });
+  log_(me, '퀴즈 ' + b.op, q.title);
+  return {};
+}
+function quizStats_(b, me) {
+  var q = quizFor_(me, b.quizId),
+    qs = json_(q.qs, []),
+    ids = b.classId
+      ? [own_(me, b.classId).classId]
+      : myClasses_(me).map(function (c) {
+          return c.classId;
+        }),
+    us = {};
+  filter_('users', function (u) {
+    return u.role === 'student' && u.status !== '삭제' && ids.indexOf(u.classId) >= 0;
+  }).forEach(function (u) {
+    us[u.uid] = u;
+  });
+  var ps = filter_('progress', function (p) {
+    return p.quizId === q.quizId && us[p.uid];
+  }).map(function (p) {
+    p.d = json_(p.data, {});
+    return p;
+  });
+  return {
+    title: q.title,
+    qs: qs.map(function (x) {
+      var n = 0,
+        ok = 0,
+        w = {};
+      ps.forEach(function (p) {
+        var r = p.d[x.id];
+        if (!r || !r.end) return;
+        n++;
+        if (r.ok && r.n === 1) ok++;
+        r.w.forEach(function (v) {
+          v = x.t === 'mc' || x.t === 'find' ? x.o[v] : v;
+          w[v] = (w[v] || 0) + 1;
+        });
+      });
+      var bad = Object.keys(w).sort(function (a, c) {
+        return w[c] - w[a];
+      })[0];
+      return { q: x.q, t: x.t, n: n, ok: ok, bad: bad || '', badN: bad ? w[bad] : 0 };
+    }),
+    students: ps
+      .map(function (p) {
+        return {
+          no: us[p.uid].no,
+          nick: us[p.uid].nick,
+          lamps: Number(p.lamps),
+          score: Number(p.score),
+          sec: Number(p.sec),
+          done: p.done === 'Y',
+          at: p.at
+        };
+      })
+      .sort(function (a, c) {
+        return (Number(a.no) || 999) - (Number(c.no) || 999);
+      }),
+    total: Object.keys(us).filter(function (k) {
+      return us[k].status === '승인' && q.classIds.split(',').indexOf(us[k].classId) >= 0;
+    }).length
+  };
+}
+
+/* ============ 13. 교사: 미션과 검수, 기존 '미션 교실'에서 가져오기 ============ */
+function tMissions_(b, me) {
+  var c = own_(me, b.classId),
+    last = latest_(c.classId),
+    gs = filter_('groups', function (g) {
+      return g.classId === c.classId;
+    });
+  return {
+    groups: gs.length,
+    list: filter_('missions', function (m) {
+      return m.classId === c.classId && m.gone !== 'Y';
+    }).map(function (m) {
+      var st = gs.map(function (g) {
+        var s = last[g.groupId + ':' + m.missionId];
+        return s ? s.status : '대기';
+      });
+      return {
+        missionId: m.missionId,
+        title: m.title,
+        desc: m.desc,
+        type: m.type,
+        links: json_(m.links, []),
+        points: Number(m.points),
+        due: m.due,
+        after: m.after,
+        open: m.open === 'Y',
+        src: m.src ? true : false,
+        ok: st.filter(function (s) {
+          return s === '승인';
+        }).length,
+        wait: st.filter(function (s) {
+          return s === '검수대기';
+        }).length
+      };
+    })
+  };
+}
+function due_(v) {
+  v = String(v || '')
+    .trim()
+    .replace('T', ' ')
+    .slice(0, 16);
+  if (v && !/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(v)) throw err_('INPUT', '마감 날짜를 확인하세요.');
+  return v;
+}
+function saveMission_(b, me) {
+  var c = own_(me, b.classId),
+    p = {
+      title: str_(b.title, 60, '미션 제목', true),
+      desc: str_(b.desc, 1500, '설명'),
+      type: CFG.MISSION_TYPES.indexOf(b.type) >= 0 ? b.type : '텍스트입력형',
+      points: int_(b.points, 0, 1000, 100),
+      due: due_(b.due),
+      open: b.open ? 'Y' : 'N',
+      after: '',
+      links: JSON.stringify(
+        (Array.isArray(b.links) ? b.links : [])
+          .slice(0, 6)
+          .map(function (l) {
+            return { k: CFG.LINK_KINDS.indexOf(l.k) >= 0 ? l.k : '링크', u: url_(l.u) };
+          })
+          .filter(function (l) {
+            return l.u;
+          })
+      )
+    },
+    m = b.missionId ? find_('missions', 'missionId', b.missionId) : null;
+  if (b.missionId && (!m || m.classId !== c.classId)) throw err_('INPUT', '없는 미션입니다.');
+  if (b.after) {
+    // 앞 미션이 돌고 돌아 자기 자신을 가리키지 않는지 확인
+    var x = find_('missions', 'missionId', b.after),
+      hop = 0;
+    for (var y = x; y; y = y.after ? find_('missions', 'missionId', y.after) : null)
+      if (++hop > 30 || (m && y.missionId === m.missionId)) throw err_('INPUT', '먼저 할 미션이 서로 맞물려 있습니다.');
+    if (!x || x.classId !== c.classId) throw err_('INPUT', '먼저 할 미션을 다시 고르세요.');
+    p.after = b.after;
+  }
+  if (m) set_('missions', m, p);
+  else {
+    p.missionId = newId_('m');
+    p.classId = c.classId;
+    p.at = now_();
+    m = add_('missions', p);
+  }
+  log_(me, '미션 저장', m.title);
+  return { missionId: m.missionId };
+}
+function setMission_(b, me) {
+  var m = find_('missions', 'missionId', String(b.missionId));
+  if (!m) throw err_('INPUT', '없는 미션입니다.');
+  own_(me, m.classId);
+  set_('missions', m, b.op === 'delete' ? { gone: 'Y' } : b.op === 'restore' ? { gone: '' } : { open: b.op === 'open' ? 'Y' : 'N' });
+  log_(me, '미션 ' + b.op, m.title);
+  return {};
+}
+function importMissions_(b, me) {
+  // 기존 '미션 교실' 서버의 조회 기능만 부릅니다. 기존 자료는 바꾸지 않습니다.
+  var c = own_(me, b.classId),
+    u = String(b.url || '').trim(),
+    code = String(b.code || '')
+      .trim()
+      .toUpperCase();
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]{20,}\/exec$/.test(u)) throw err_('INPUT', "'미션 교실'의 웹앱 주소(…/exec)를 확인하세요.");
+  if (!/^[A-Z0-9]{4,10}$/.test(code)) throw err_('INPUT', '참가 코드를 확인하세요.');
+  function get(q) {
+    var r;
+    try {
+      r = JSON.parse(
+        UrlFetchApp.fetch(
+          u +
+            '?' +
+            Object.keys(q)
+              .map(function (k) {
+                return k + '=' + encodeURIComponent(q[k]);
+              })
+              .join('&'),
+          { muteHttpExceptions: true }
+        ).getContentText()
+      );
+    } catch (e) {
+      throw err_('INPUT', "'미션 교실' 서버가 응답하지 않습니다.");
+    }
+    if (!r || !r.success) throw err_('INPUT', "'미션 교실'에서 그 참가 코드를 찾지 못했습니다.");
+    return r.data;
+  }
+  var k = get({ action: 'verifyClassCode', code: code }),
+    ms = get({ action: 'getMissions', classId: k['반ID'] }) || [],
+    gs = get({ action: 'getClassGroups', classId: k['반ID'] }) || [],
+    nm = 0,
+    ng = 0;
+  ms.slice(0, 100).forEach(function (m) {
+    var src = 'mc:' + m['미션ID'];
+    if (
+      rows_('missions').some(function (x) {
+        return x.src === src && x.classId === c.classId;
+      })
+    )
+      return;
+    var due = String(m['마감일시'] || '')
+        .replace('T', ' ')
+        .slice(0, 16),
+      l = String(m['첨부예시링크'] || '').trim();
+    add_('missions', {
+      missionId: newId_('m'),
+      classId: c.classId,
+      title: str_(String(m['제목'] || '제목 없음').slice(0, 60), 60, '제목'),
+      desc: str_(String(m['설명'] || '').slice(0, 1500), 1500, '설명'),
+      type: CFG.MISSION_TYPES.indexOf(m['과제유형']) >= 0 ? m['과제유형'] : '텍스트입력형',
+      links: JSON.stringify(/^https:\/\/[^\s"'<>]+$/i.test(l) ? [{ k: '링크', u: l.slice(0, 600) }] : []),
+      points: int_(m['배점'], 0, 1000, 100),
+      due: /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(due) ? due : '',
+      after: '',
+      open: 'N',
+      src: src,
+      at: now_()
+    });
+    nm++;
+  });
+  gs.slice(0, 20).forEach(function (g) {
+    var n = str_(String(g['모둠명'] || '').slice(0, 12), 12, '모둠');
+    if (
+      !n ||
+      rows_('groups').some(function (x) {
+        return x.classId === c.classId && x.name === n;
+      })
+    )
+      return;
+    add_('groups', { groupId: newId_('g'), classId: c.classId, name: n });
+    ng++;
+  });
+  log_(me, '미션 교실에서 가져오기', nm + '개');
+  return { from: String(k['반이름'] || ''), missions: nm, groups: ng };
+}
+function reviews_(b, me) {
+  var c = own_(me, b.classId),
+    ms = {},
+    gs = {};
+  rows_('missions').forEach(function (m) {
+    ms[m.missionId] = m;
+  });
+  rows_('groups').forEach(function (g) {
+    gs[g.groupId] = g.name;
+  });
+  return {
+    list: filter_('subs', function (s) {
+      return s.classId === c.classId && (b.all || s.status === '검수대기');
+    })
+      .slice(-80)
+      .reverse()
+      .map(function (s) {
+        var m = ms[s.missionId] || {};
+        return {
+          subId: s.subId,
+          mission: m.title || '',
+          points: Number(m.points) || 0,
+          group: gs[s.groupId] || '',
+          nick: s.nick,
+          text: s.text,
+          link: s.link,
+          file: s.fileId ? s.fileName : '',
+          did: s.did,
+          status: s.status,
+          score: s.score,
+          memo: s.memo,
+          at: s.at
+        };
+      })
+  };
+}
+function sub_(b, me) {
+  var s = find_('subs', 'subId', String(b.subId));
+  if (!s) throw err_('INPUT', '없는 제출물입니다.');
+  own_(me, s.classId);
+  return s;
+}
+function review_(b, me) {
+  var s = sub_(b, me),
+    m = find_('missions', 'missionId', s.missionId),
+    ok = b.ok === true;
+  set_('subs', s, {
+    status: ok ? '승인' : '반려',
+    score: ok ? int_(b.score, 0, 1000, m ? Number(m.points) : 100) : 0,
+    memo: str_(b.memo, 300, '메모'),
+    rat: now_()
+  });
+  cache_().remove('rk:' + s.classId);
+  log_(me, '검수 ' + s.status, m ? m.title : '');
+  return {};
+}
+function getFile_(b, me) {
+  var s = sub_(b, me);
+  if (!s.fileId) throw err_('INPUT', '파일이 없습니다.');
+  var bl = DriveApp.getFileById(s.fileId).getBlob();
+  return { name: s.fileName, mime: bl.getContentType(), data: Utilities.base64Encode(bl.getBytes()) };
+}
+function asks_(b, me) {
+  var c = own_(me, b.classId);
+  return {
+    list: filter_('asks', function (a) {
+      return a.classId === c.classId;
+    })
+      .slice(-50)
+      .reverse()
+      .map(askPub_)
+  };
+}
+function replyAsk_(b, me) {
+  var a = find_('asks', 'askId', String(b.askId));
+  if (!a) throw err_('INPUT', '없는 질문입니다.');
+  own_(me, a.classId);
+  set_('asks', a, { reply: str_(b.reply, 300, '답변', true), rat: now_() });
+  return {};
+}
+
+/* ============ 14. 관리자: 교사 승인 ============ */
+function teachers_() {
+  return {
+    list: filter_('users', function (u) {
+      return u.role === 'teacher' && u.status !== '삭제';
+    }).map(function (u) {
+      return { uid: u.uid, id: u.id, name: u.name, school: u.school, status: u.status, at: u.at };
+    })
+  };
+}
+function setTeacher_(b, me) {
+  var u = find_('users', 'uid', String(b.uid)),
+    out = {};
+  if (!u || u.role !== 'teacher') throw err_('INPUT', '없는 교사입니다.');
+  if (b.op === 'approve') set_('users', u, { status: '승인' });
+  else if (b.op === 'block') set_('users', u, { status: '멈춤', ver: Number(u.ver) + 1 });
+  else if (b.op === 'resetPw') {
+    var pw = temp_(),
+      salt = Utilities.getUuid();
+    set_('users', u, { salt: salt, hash: hash_(pw, salt), ver: Number(u.ver) + 1, must: 'Y' });
+    out.pw = pw;
+  } else throw err_('INPUT', '알 수 없는 작업입니다.');
+  log_(me, '교사 ' + b.op, u.id);
+  return out;
+}

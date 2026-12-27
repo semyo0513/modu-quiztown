@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>모두의 퀴즈타운</title>
+<meta name="claude:search" content="학생과 교사가 가입해 들어가는 오픈 월드 수업 마을입니다. 내 캐릭터를 꾸며 넓은 한국풍 마을을 걸어 다니며 퀴즈 등불을 켜고, 광장의 게시판에서 모둠 미션을 제출합니다. 교사는 학급과 모둠, 퀴즈, 미션, 검수, 문제별 정답률을 관리합니다. 메타버스 퀴즈맵, 퀴즈 RPG, 미션 교실로도 찾을 수 있습니다.">
+<meta name="theme-color" content="#17606d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2317606d'/%3E%3Cellipse cx='16' cy='15' rx='9' ry='8' fill='%23ffb02e'/%3E%3Cpath d='M12 24h8' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body data-view="load">
+
+<canvas id="cv" aria-label="퀴즈타운 마을. 방향키로 움직이고 스페이스로 엽니다."></canvas>
+
+<!-- 로그인과 가입 -->
+<main id="auth">
+  <div class="title"><h1>모두의 퀴즈타운</h1><p>걸으며 풀고, 모둠과 함께 켜는 등불 마을</p></div>
+  <section class="panel">
+    <nav id="auth-tabs" class="tabs" role="tablist" aria-label="로그인과 가입"></nav>
+    <div id="auth-body"><p class="wait" role="status">마을을 준비하는 중…</p></div>
+    <footer>ⓒ 2026. 창순기획 Co. All rights reserved.</footer>
+  </section>
+</main>
+
+<!-- 마을에서 보이는 단추 -->
+<div id="hud">
+  <button type="button" id="h-me" aria-label="내 정보"><canvas id="me-face" width="38" height="52"></canvas><span><b id="me-nick"></b><small id="me-sub"></small></span></button>
+  <button type="button" id="h-quest"></button>
+  <button type="button" id="h-map" aria-label="큰 지도 열기"><canvas id="mini" width="96" height="96"></canvas></button>
+  <nav id="dock" aria-label="마을 메뉴"></nav>
+  <div id="says" hidden></div>
+  <div id="stick" aria-hidden="true"><i></i></div>
+  <button type="button" id="act" disabled>다가가기</button>
+  <div id="banner" role="status" hidden></div>
+</div>
+
+<!-- 교사 관리 화면 -->
+<div id="console">
+  <header>
+    <h1>모두의 퀴즈타운</h1>
+    <label><span class="sr">학급 고르기</span><select id="t-class"></select></label>
+    <button type="button" id="t-go" class="main">마을 들어가기</button>
+    <div class="acc"><button type="button" id="t-pw">비밀번호</button><button type="button" id="t-out">로그아웃</button></div>
+  </header>
+  <nav id="t-tabs" class="tabs" role="tablist" aria-label="관리 메뉴"></nav>
+  <div id="t-body"></div>
+  <footer>ⓒ 2026. 창순기획 Co. All rights reserved.</footer>
+</div>
+
+<!-- 알림: 열린 창이 있으면 그 창 안으로 옮겨 띄웁니다 (js/core.js) -->
+<div id="toast" popover="manual" role="status"></div>
+<div id="notice" popover="manual" role="alert"></div>
+
+<script src="js/config.js"></script>
+<script>
+// GAS_URL이 비어 있으면 체험판: 브라우저 안에서 서버를 흉내 냅니다.
+if (!QT.CFG.GAS_URL) for (const f of ['shim', 'server', 'seed']) document.write('<script src="js/demo/' + f + '.js"><\/script>');
+</script>
+<script src="js/api.js"></script>
+<script src="js/samples.js"></script>
+<script src="js/avatar.js"></script>
+<script src="js/world.js"></script>
+<script src="js/art.js"></script>
+<script src="js/game.js"></script>
+<script src="js/core.js"></script>
+<script src="js/net.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/wardrobe.js"></script>
+<script src="js/hud.js"></script>
+<script src="js/student.js"></script>
+<script src="js/editor.js"></script>
+<script src="js/teacher.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

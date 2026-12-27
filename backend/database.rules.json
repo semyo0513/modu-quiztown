@@ -1,0 +1,20 @@
+{
+  "rules": {
+    "rooms": {
+      "$room": {
+        ".read": "auth != null && $room.length == 24",
+        "$uid": {
+          ".write": "auth != null && auth.uid == $uid && $room.length == 24",
+          ".validate": "newData.hasChildren(['u', 'x', 'y', 'd', 's', 't'])",
+          "u": { ".validate": "newData.isString() && newData.val().length <= 20" },
+          "x": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 6000" },
+          "y": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 6000" },
+          "d": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" },
+          "s": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 20" },
+          "t": { ".validate": "newData.val() == now" },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}
