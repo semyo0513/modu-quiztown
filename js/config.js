@@ -2,7 +2,7 @@
 window.QT = {};
 QT.CFG = {
   // 1) Code.gs를 웹 앱으로 배포하고 받은 주소(…/exec). 비워 두면 체험판으로 열립니다.
-  GAS_URL: '',
+  GAS_URL: 'https://script.google.com/macros/s/AKfycbyPEic-vPu9NTryeYPujJeLy27dzZ5EUhalVD24ui6F34vVGPovvRkHr-XYq72OvNwh/exec',
 
   // 2) 선택: 친구 움직임을 실시간으로 보려면 Firebase 웹 앱 설정을 넣습니다. null이면 몇 초마다 갱신합니다.
   //    { apiKey: '…', authDomain: '…', databaseURL: 'https://….firebasedatabase.app', projectId: '…', appId: '…' }
