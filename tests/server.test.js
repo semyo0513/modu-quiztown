@@ -254,5 +254,164 @@ good('setStudent', { token: A, uid: ids[1], op: 'delete' });
 ok(!good('classDetail', { token: A, classId: c1.classId }).students.some(s => s.id === 'stu02'), '삭제');
 fail('login', { id: 'stu02', pw: 'abcd1234' }, 'AUTH', '지운 계정');
 good('signupStudent', { ...st, id: 'stu02', nick: '새' });
+
+/* ===== 학급 경제 ===== */
+{
+  const A2 = good('login', { id: 'boss', pw: 'pass1234' }).token,
+    cl = good('saveClass', { token: A2, name: '경제반', open: true, auto: true }),
+    C = cl.classId,
+    mk = (id, nick) => (good('signupStudent', { code: cl.code, id, pw: 'abcd1234', nick, agree: true }), good('login', { id, pw: 'abcd1234' }).token),
+    s1 = mk('eco1', '하나'),
+    s2 = mk('eco2', '두리'),
+    t = { token: A2, classId: C },
+    w = k => good('wallet', { token: k }),
+    cash = k => w(k).cash;
+  ok(w(s1).on === false && good('me', { token: s1 }).me.econ === null, '켜기 전에는 닫혀 있음');
+  fail('buy', { token: s1, itemId: 'x' }, 'DENY', '켜기 전 구매');
+  fail('saveEcon', { token: s1, classId: C }, 'DENY', '학생이 설정');
+  let e = good('saveEcon', { ...t, starter: true });
+  ok(e.on && e.jobs.length === 6 && e.goods.length === 5 && e.stocks.length === 3 && e.list.length === 2, '추천 구성');
+  fail('tEcon', { token: B, classId: C }, 'DENY', '다른 교사가 보기');
+  fail('grant', { token: B, classId: C, uids: [e.list[0].uid], amt: 10, memo: 'x' }, 'DENY', '다른 교사가 상금');
+  fail('wallet', { token: A2 }, 'DENY', '교사는 학생 지갑 없음');
+  const [u1, u2] = e.list.map(x => x.uid),
+    job = e.jobs[0];
+  // 상금과 벌금
+  fail('grant', { ...t, uids: [u1], amt: -5, memo: 'x' }, 'INPUT', '음수 상금');
+  fail('grant', { ...t, uids: [u1], amt: 1.5, memo: 'x' }, 'INPUT', '소수 상금');
+  fail('grant', { ...t, uids: ['u없음'], amt: 5, memo: 'x' }, 'INPUT', '없는 학생');
+  good('grant', { ...t, uids: [u1, u1, u2], amt: 500, memo: '첫 용돈' });
+  ok(cash(s1) === 500 && cash(s2) === 500, '같은 학생을 두 번 넣어도 한 번만');
+  e = good('grant', { ...t, uids: [u2], amt: 900, memo: '늦음', fine: true });
+  ok(e.done.total === 500 && cash(s2) === 0 && e.fund === 500, '벌금은 가진 돈까지만, 국고로');
+  // 직업과 급여
+  good('applyJob', { token: s1, jobId: job.jobId });
+  ok(good('tEcon', t).list[0].want === job.jobId, '직업 신청');
+  fail('applyJob', { token: s1, jobId: 'jx' }, 'INPUT', '없는 직업');
+  fail('payday', t, 'INPUT', '직업이 없으면 급여 없음');
+  e = good('setJob', { ...t, uid: u1, jobId: job.jobId });
+  ok(e.list[0].jobId === job.jobId && !e.list[0].want, '신청 승인');
+  e = good('payday', t);
+  ok(e.done.n === 1 && e.done.tax === 12 && cash(s1) === 608 && e.fund === 512, '급여와 소득세');
+  fail('payday', t, 'INPUT', '하루에 두 번 급여');
+  good('payday', { ...t, again: true });
+  ok(cash(s1) === 716, '확인하고 한 번 더');
+  good('saveJob', { ...t, jobId: job.jobId, name: '은행원', duty: '', pay: 120, seats: 1 });
+  fail('setJob', { ...t, uid: u2, jobId: job.jobId }, 'INPUT', '정원 초과 배정');
+  fail('applyJob', { token: s2, jobId: job.jobId }, 'INPUT', '정원 초과 신청');
+  // 마트
+  let g = w(s1).goods[0];
+  ok(g.price === 315, '소비세가 붙은 값');
+  fail('buy', { token: s1, itemId: g.itemId, price: 300 }, 'INPUT', '본 값과 다름');
+  fail('buy', { token: s2, itemId: g.itemId, price: 315 }, 'INPUT', '잔액 부족');
+  ok(cash(s2) === 0 && w(s2).buys.length === 0, '모자라면 아무 일도 없음');
+  let r2 = good('buy', { token: s1, itemId: g.itemId, price: 315 });
+  ok(r2.cash === 401 && r2.fund === 539 && r2.goods[0].stock === 2 && r2.buys.length === 1, '구매');
+  fail('buy', { token: s1, itemId: g.itemId, price: 315 }, 'DENY', '한 사람 한도');
+  const bid = r2.buys[0].buyId;
+  fail('useItem', { token: s2, buyId: bid }, 'INPUT', '남의 물건 쓰기');
+  good('useItem', { token: s1, buyId: bid });
+  fail('useItem', { token: s1, buyId: bid }, 'INPUT', '두 번 쓰기');
+  ok(good('tEcon', t).buys[0].status === '사용신청', '교사에게 보임');
+  fail('itemDone', { token: B, buyId: bid }, 'DENY', '다른 교사 처리');
+  e = good('itemDone', { token: A2, buyId: bid, op: 'refund' });
+  ok(cash(s1) === 716 && e.fund === 524 && w(s1).goods[0].stock === 3, '환불');
+  fail('itemDone', { token: A2, buyId: bid, op: 'refund' }, 'INPUT', '두 번 환불');
+  good('saveItem', { ...t, itemId: g.itemId, name: g.name, price: 300, stock: 0, max: 0 });
+  fail('buy', { token: s1, itemId: g.itemId }, 'INPUT', '품절');
+  // 예금
+  fail('deposit', { token: s1, amt: 100, days: 3 }, 'INPUT', '없는 예금 상품');
+  fail('deposit', { token: s1, amt: 1001, days: 1 }, 'DENY', '예금 한도');
+  fail('deposit', { token: s1, amt: 1000, days: 1 }, 'INPUT', '잔액보다 많은 예금');
+  r2 = good('deposit', { token: s1, amt: 200, days: 7 });
+  ok(r2.cash === 516 && r2.deps[0].gain === 20 && !r2.deps[0].ripe, '예금');
+  const did = r2.deps[0].depId;
+  fail('withdraw', { token: s2, depId: did, early: true }, 'INPUT', '남의 예금');
+  fail('withdraw', { token: s1, depId: did }, 'INPUT', '만기 전');
+  box.MEM = {};
+  box.set_('deps', box.find_('deps', 'depId', did), { due: '2020-01-01 00:00:00' });
+  ok(good('withdraw', { token: s1, depId: did }).cash === 736, '만기에 이자');
+  fail('withdraw', { token: s1, depId: did }, 'INPUT', '두 번 찾기');
+  const d2 = good('deposit', { token: s1, amt: 100, days: 1 }).deps[0].depId;
+  ok(good('withdraw', { token: s1, depId: d2, early: true }).cash === 736, '중간에 찾으면 원금만');
+  // 주식
+  let k = w(s1).stocks[0];
+  fail('trade', { token: s1, stockId: k.stockId, side: 'sell', qty: 1 }, 'INPUT', '없는 주식 팔기');
+  fail('trade', { token: s1, stockId: k.stockId, side: 'buy', qty: -3 }, 'INPUT', '음수 수량');
+  fail('trade', { token: s1, stockId: k.stockId, side: 'buy', qty: 8 }, 'INPUT', '돈보다 많이 사기');
+  good('trade', { token: s1, stockId: k.stockId, side: 'buy', qty: 3, price: 100 });
+  e = good('saveStock', { ...t, stockId: k.stockId, name: k.name, desc: '', price: 130, news: '새 등불 공개' });
+  ok(e.stocks[0].hist.length === 2 && e.list[0].stock === 390, '주가 바꾸기와 평가');
+  fail('trade', { token: s1, stockId: k.stockId, side: 'sell', qty: 1, price: 100 }, 'INPUT', '바뀐 주가 알림');
+  r2 = good('trade', { token: s1, stockId: k.stockId, side: 'sell', qty: 1 });
+  ok(r2.cash === 736 - 300 + 130 && r2.stocks[0].qty === 2 && r2.stocks[0].cost === 200, '팔기');
+  good('saveStock', { ...t, stockId: k.stockId, del: true });
+  ok(cash(s1) === 826, '회사를 없애면 지금 주가로 돌려줌');
+  // 송금
+  fail('send', { token: s1, uid: u2, amt: 10 }, 'DENY', '꺼진 송금');
+  ok(w(s1).friends.length === 0, '꺼져 있으면 친구 목록도 없음');
+  good('saveEcon', { ...t, cfg: { ...e.cfg, send: true, sendMax: 50, quiz: 200, mission: 50, star: 3 } });
+  good('send', { token: s1, uid: u2, amt: 30, memo: '고마워' });
+  ok(cash(s1) === 796 && cash(s2) === 30, '송금');
+  fail('send', { token: s1, uid: u2, amt: 30 }, 'LIMIT', '하루 한도');
+  fail('send', { token: s1, uid: u1, amt: 1 }, 'INPUT', '나에게 보내기');
+  fail('send', { token: s1, uid: box.find_('users', 'id', 'stu01').uid, amt: 1 }, 'INPUT', '다른 학급에 보내기');
+  // 배움 보상
+  const z = good('saveQuiz', {
+      token: A2,
+      title: '보상 퀴즈',
+      open: true,
+      classIds: [C],
+      qs: [
+        { t: 'ox', q: 'a', a: 'O' },
+        { t: 'ox', q: 'b', a: 'X' }
+      ]
+    }).quizId,
+    qs = good('quizStart', { token: s2, quizId: z }).qs;
+  good('answer', { token: s2, quizId: z, qid: qs[0].id, v: 'O' });
+  good('answer', { token: s2, quizId: z, qid: qs[1].id, v: 'O' });
+  ok(good('quizFinish', { token: s2, quizId: z, sec: 9 }).pay === 100 && cash(s2) === 130, '점수에 비례한 퀴즈 보상');
+  ok(good('quizFinish', { token: s2, quizId: z, sec: 9 }).pay === 0, '다시 열어도 한 번만');
+  good('quizStart', { token: s2, quizId: z, again: true });
+  qs.forEach((q, i) => good('answer', { token: s2, quizId: z, qid: q.id, v: 'OX'[i] }));
+  ok(good('quizFinish', { token: s2, quizId: z, sec: 9 }).pay === 0 && cash(s2) === 130, '다시 도전해도 한 번만');
+  ok(
+    good('saveWorld', { token: s2, stars: [1, 2], zones: [] }).pay === 6 && good('saveWorld', { token: s2, stars: [1, 2], zones: [] }).pay === 0,
+    '별조각은 늘어난 만큼만'
+  );
+  good('saveGroups', { ...t, n: 2 });
+  const gid = good('saveGroups', { ...t, name: '한모둠' }).groups[2].groupId;
+  [u1, u2].forEach(u => good('setStudent', { token: A2, uid: u, op: 'group', groupId: gid }));
+  const mi = good('saveMission', { ...t, title: '보상 미션', type: '텍스트입력형', points: 100, open: true }).missionId,
+    b1 = cash(s1),
+    b2 = cash(s2);
+  good('submit', { token: s1, missionId: mi, text: '글', did: '씀' });
+  const sid = good('reviews', t).list[0].subId;
+  good('review', { token: A2, subId: sid, ok: true, score: 80 });
+  good('review', { token: A2, subId: sid, ok: true, score: 90 });
+  ok(cash(s1) === b1 + 40 && cash(s2) === b2 + 40, '미션 보상은 모둠원 모두에게 한 번');
+  // 국고
+  fail('spendFund', { ...t, amt: 999999, memo: 'x' }, 'INPUT', '국고보다 많이 쓰기');
+  e = good('spendFund', { ...t, amt: 100, memo: '학급 화분' });
+  ok(e.fundLog[0].memo === '학급 화분' && w(s1).fundLog[0].amt === -100, '국고 쓴 곳 공개');
+  // 장부 검사: 거래를 모두 더하면 잔액과 같아야 함
+  box.MEM = {};
+  const L = box.rows_('ledger').filter(l => l.classId === C),
+    sum = u => L.filter(l => l.uid === u).reduce((s, l) => s + Number(l.amt), 0);
+  ok(sum(u1) === cash(s1) && sum(u2) === cash(s2) && sum('fund') === e.fund, '장부 합계와 잔액이 같음');
+  // 많은 학생에게 한 번에
+  for (let i = 0; i < 30; i++) box.MEM = {};
+  good('bulkStudents', { ...t, from: 10, to: 39 });
+  e = good('tEcon', t);
+  good('grant', { ...t, uids: e.list.map(x => x.uid), amt: 7, memo: '모두 잘했어요' });
+  ok(cash(s1) === b1 + 47 && good('tEcon', t).list.filter(x => x.cash === 7).length === 30, '32명 한 번에');
+  box.MEM = {};
+  for (let i = 0; i < 40; i++) good('grant', { ...t, uids: e.list.map(x => x.uid), amt: 1, memo: '줄 늘리기' });
+  ok(cash(s1) === b1 + 87, '거래가 1000줄을 넘어도 이어짐');
+  // 닫기
+  good('saveEcon', { ...t, on: false });
+  fail('send', { token: s1, uid: u2, amt: 1 }, 'DENY', '닫은 뒤 송금');
+  ok(good('saveEcon', t).on && cash(s1) === b1 + 87, '다시 열면 잔액 그대로');
+}
 console.log(`서버 점검 ${n}개 중 ${n - bad}개 통과`);
 process.exit(bad ? 1 : 0);

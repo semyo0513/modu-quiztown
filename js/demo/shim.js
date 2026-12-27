@@ -2,7 +2,7 @@
  * config.js에 GAS_URL을 넣으면 이 파일은 쓰이지 않습니다. 체험 자료는 이 브라우저에만 남습니다. */
 (function (G) {
   'use strict';
-  var KEY = 'quiztown.demo.v2',
+  var KEY = 'quiztown.demo.v3',
     DB = { sheets: {}, props: {}, files: {} },
     CACHE = {},
     seq = 0,
@@ -14,7 +14,7 @@
     clearTimeout(timer);
     timer = setTimeout(function () {
       try {
-        localStorage.setItem(KEY, JSON.stringify({ sheets: DB.sheets, props: DB.props, files: {} }));
+        localStorage.setItem(KEY, JSON.stringify({ sheets: DB.sheets, props: DB.props, max: DB.max, files: {} }));
       } catch (e) {}
     }, 300);
   }
@@ -37,7 +37,11 @@
       return this.d().length;
     },
     getMaxRows: function () {
-      return Math.max(1000, this.d().length);
+      return (DB.max && DB.max[this.name]) || Math.max(1000, this.d().length);
+    },
+    insertRowsAfter: function (r, n) {
+      DB.max = DB.max || {};
+      DB.max[this.name] = this.getMaxRows() + n;
     },
     setFrozenRows: function () {},
     appendRow: function (r) {
@@ -45,6 +49,8 @@
       save();
     },
     getRange: function (r, c, nr, nc) {
+      // 실제 시트처럼 없는 줄을 가리키면 오류를 냅니다.
+      if (nr < 1 || r + nr - 1 > this.getMaxRows()) throw new Error('getRange 범위 오류: ' + this.name);
       var d = this.d(),
         o = {
           getValues: function () {
@@ -80,6 +86,7 @@
     }
   };
   G.SpreadsheetApp = {
+    flush: function () {},
     getActiveSpreadsheet: function () {
       return {
         getSheetByName: function (n) {

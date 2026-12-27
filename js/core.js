@@ -5,6 +5,8 @@
     UI = (QT.ui = {});
   const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
   QT.icon = {
+    purse: svg('<path d="M4 8.5A2.5 2.5 0 0 1 6.500 6H17v3M4 8.500V17a2.500 2.500 0 0 0 2.500 2.500H20V9H6.500"/><path d="M16 14.200h.01"/>'),
+    coin: svg('<circle cx="12" cy="12" r="8.500"/><path d="M9.500 9.500h5v5h-5z"/>'),
     quiz: svg('<path d="M12 3c4 3 6 6 6 9.500a6 6 0 0 1-12 0C6 9 8 6 12 3z"/><path d="M9.500 21h5M12 18.500V21"/>'),
     mission: svg('<rect x="4" y="5" width="16" height="13" rx="2"/><path d="M8 9.500h8M8 13.500h5M8 18v3M16 18v3"/>'),
     map: svg('<path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2z"/><path d="M9 4v14M15 6v14"/>'),
@@ -190,6 +192,12 @@
       t.value = text;
       t.select();
     }
+  };
+  // 받침에 맞춰 조사를 붙입니다: josa('솔','을','를') → 솔을
+  QT.josa = (word, a, b) => {
+    const s = String(word),
+      c = s.charCodeAt(s.length - 1) - 0xac00;
+    return s + (c >= 0 && c < 11172 && c % 28 ? a : b);
   };
   UI.time = s => {
     s = Math.round(s);

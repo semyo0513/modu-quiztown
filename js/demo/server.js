@@ -126,6 +126,37 @@ var TABLES = {
   ],
   chats: ['채팅', { at: '시각', classId: '학급ID', groupId: '모둠ID', uid: '회원ID', nick: '별명', text: '내용' }],
   asks: ['도움요청', { askId: '요청ID', classId: '학급ID', uid: '회원ID', nick: '별명', text: '질문', reply: '답변', at: '시각', rat: '답변시각' }],
+  // 학급 경제 (15번)
+  econ: ['경제', { classId: '학급ID', on: '열림', cfg: '설정', fund: '국고', paid: '최근급여', at: '만든날' }],
+  accts: ['계좌', { uid: '회원ID', classId: '학급ID', cash: '잔액', jobId: '직업ID', want: '신청직업ID', got: '받은보상', starPaid: '보상받은별' }],
+  ledger: ['거래', { at: '시각', classId: '학급ID', uid: '회원ID', kind: '종류', amt: '금액', bal: '거래뒤잔액', memo: '내용', by: '상대' }],
+  jobs: ['직업', { jobId: '직업ID', classId: '학급ID', name: '이름', duty: '하는일', pay: '급여', seats: '정원', gone: '삭제' }],
+  goods: [
+    '상품',
+    { itemId: '상품ID', classId: '학급ID', name: '이름', desc: '설명', price: '값', stock: '재고', max: '한사람한도', open: '판매', gone: '삭제' }
+  ],
+  buys: [
+    '구매',
+    {
+      buyId: '구매ID',
+      classId: '학급ID',
+      itemId: '상품ID',
+      uid: '회원ID',
+      nick: '별명',
+      name: '상품이름',
+      price: '낸돈',
+      vat: '소비세',
+      status: '상태',
+      at: '산시각',
+      uat: '처리시각'
+    }
+  ],
+  deps: [
+    '예금',
+    { depId: '예금ID', classId: '학급ID', uid: '회원ID', amt: '원금', rate: '이율', days: '기간', due: '만기', status: '상태', at: '맡긴시각' }
+  ],
+  stocks: ['주식', { stockId: '주식ID', classId: '학급ID', name: '회사', desc: '설명', price: '주가', hist: '주가기록', open: '거래', gone: '삭제' }],
+  holds: ['보유주식', { key: '보유ID', classId: '학급ID', uid: '회원ID', stockId: '주식ID', qty: '수량', cost: '산값합계' }],
   logs: ['로그', { at: '시각', who: '아이디', role: '역할', act: '동작', detail: '내용' }]
 };
 
@@ -137,7 +168,7 @@ function routes_() {
   return {
     ping: [
       function () {
-        return { v: 2 };
+        return { v: 3 };
       },
       '',
       0
@@ -182,12 +213,31 @@ function routes_() {
     asks: [asks_, 't', 0],
     replyAsk: [replyAsk_, 't', 1],
     teachers: [teachers_, 'm', 0],
-    setTeacher: [setTeacher_, 'm', 1]
+    setTeacher: [setTeacher_, 'm', 1],
+    // 학급 경제: 돈이 움직이는 동작은 모두 잠금 1
+    wallet: [wallet_, 's', 0],
+    applyJob: [applyJob_, 's', 1],
+    buy: [buy_, 's', 1],
+    useItem: [useItem_, 's', 1],
+    deposit: [deposit_, 's', 1],
+    withdraw: [withdraw_, 's', 1],
+    trade: [trade_, 's', 1],
+    send: [send_, 's', 1],
+    tEcon: [tEcon_, 't', 0],
+    saveEcon: [saveEcon_, 't', 1],
+    saveJob: [saveJob_, 't', 1],
+    setJob: [setJob_, 't', 1],
+    payday: [payday_, 't', 1],
+    grant: [grant_, 't', 1],
+    spendFund: [spendFund_, 't', 1],
+    saveItem: [saveItem_, 't', 1],
+    itemDone: [itemDone_, 't', 1],
+    saveStock: [saveStock_, 't', 1]
   };
 }
 
 function doGet() {
-  return out_({ ok: true, data: { app: '모두의 퀴즈타운', v: 2 } });
+  return out_({ ok: true, data: { app: '모두의 퀴즈타운', v: 3 } });
 }
 function doPost(e) {
   var b;
@@ -204,6 +254,7 @@ function out_(o) {
 
 function handle_(b) {
   MEM = {};
+  HELD = false;
   var lock = null;
   try {
     var R = routes_(),
@@ -219,6 +270,8 @@ function handle_(b) {
         lock = null;
         throw err_('BUSY', '접속이 몰려 있습니다. 잠시 뒤 다시 눌러 주세요.');
       }
+      HELD = true;
+      MEM = {}; // 기다리는 동안 바뀌었을 수 있으니 시트를 새로 읽습니다.
     }
     if (r[2] && me) me = user_(me.uid, true); // 고치기 전에 최신 값으로 다시 읽기
     return { ok: true, data: r[0](b, me) };
@@ -229,7 +282,11 @@ function handle_(b) {
     } catch (y) {}
     return { ok: false, code: 'ERR', error: '서버에서 문제가 생겼습니다. 잠시 뒤 다시 해 주세요.' };
   } finally {
-    if (lock) lock.releaseLock();
+    if (lock) {
+      SpreadsheetApp.flush(); // 쓴 내용을 시트에 모두 남긴 뒤에 잠금을 풉니다.
+      HELD = false;
+      lock.releaseLock();
+    }
   }
 }
 function err_(code, msg) {
@@ -273,6 +330,7 @@ function secret_() {
 
 /* ============ 5. 시트 읽고 쓰기 ============ */
 var MEM = {}; // 요청 한 번 동안만 쓰는 기억
+var HELD = false; // 지금 요청이 잠금을 쥐고 있는지
 var ZW = '\u200B'; // 숫자·수식으로 바뀌지 않게 앞에 붙이는 보이지 않는 글자
 function keys_(t) {
   return Object.keys(TABLES[t][1]);
@@ -339,6 +397,7 @@ function set_(t, o, p) {
   if (t === 'users') cache_().remove('u:' + o.uid);
   if (t === 'quizzes') cache_().remove('q:' + o.quizId);
   if (t === 'classes') cache_().remove('c:' + o.classId);
+  if (t === 'econ') cache_().remove('e:' + o.classId);
   return o;
 }
 function find_(t, k, v) {
@@ -527,6 +586,8 @@ function pub_(u) {
     o.groupId = g ? g.groupId : '';
     o.groupName = g ? g.name : '';
     o.room = room_(u.classId);
+    var E = econC_(u.classId);
+    o.econ = E.on ? { unit: E.cfg.unit, cash: Number(acct_(u.uid).cash) } : null;
   }
   return o;
 }
@@ -650,7 +711,7 @@ function saveWorld_(b, me) {
   var st = merge(json_(me.stars, []), b.stars, CFG.STARS),
     zo = merge(json_(me.zones, []), b.zones, CFG.ZONES);
   set_('users', me, { stars: JSON.stringify(st), zones: JSON.stringify(zo) });
-  return { stars: st, zones: zo };
+  return { stars: st, zones: zo, pay: me.role === 'student' ? starPay_(me, st.length) : 0 };
 }
 
 /* ============ 8. 같은 마을에 있는 친구 위치와 알림 (캐시만 사용) ============ */
@@ -835,7 +896,12 @@ function quizFinish_(b, me) {
   )
     throw err_('INPUT', '아직 켜지 않은 등불이 있습니다.');
   if (p.done !== 'Y') set_('progress', p, { done: 'Y', sec: int_(b.sec, 0, 86400, 0), at: now_() });
+  var pay = reward_(me.classId, function (cfg) {
+    // 퀴즈마다 한 번만, 점수에 비례해서
+    return [{ uid: me.uid, amt: Math.round((Number(p.score) / (qs.length * 100)) * cfg.quiz), memo: '퀴즈 완주: ' + q.title, ref: q.quizId }];
+  });
   return {
+    pay: pay[me.uid] || 0,
     score: Number(p.score),
     sec: Number(p.sec),
     first: qs.filter(function (x) {
@@ -1111,6 +1177,13 @@ function tHome_(b, me) {
       asks: filter_('asks', function (a) {
         return !a.reply && ids.indexOf(a.classId) >= 0;
       }).length,
+      econ:
+        filter_('buys', function (x) {
+          return x.status === '사용신청' && ids.indexOf(x.classId) >= 0;
+        }).length +
+        us.filter(function (u) {
+          return u.status === '승인' && acct_(u.uid).want;
+        }).length,
       teachers:
         me.role === 'admin'
           ? filter_('users', function (u) {
@@ -1639,6 +1712,17 @@ function review_(b, me) {
     rat: now_()
   });
   cache_().remove('rk:' + s.classId);
+  if (ok)
+    reward_(s.classId, function (cfg) {
+      // 승인된 미션은 모둠원 모두에게 한 번만
+      return mates_(s.classId)
+        .filter(function (u) {
+          return u.groupId === s.groupId;
+        })
+        .map(function (u) {
+          return { uid: u.uid, amt: pct_(Number(s.score), cfg.mission), memo: '미션: ' + (m ? m.title : ''), ref: s.missionId };
+        });
+    });
   log_(me, '검수 ' + s.status, m ? m.title : '');
   return {};
 }
@@ -1691,4 +1775,883 @@ function setTeacher_(b, me) {
   } else throw err_('INPUT', '알 수 없는 작업입니다.');
   log_(me, '교사 ' + b.op, u.id);
   return out;
+}
+
+/* ============ 15. 학급 경제: 통장, 직업과 급여, 세금과 국고, 마트, 예금, 주식, 송금 ============
+ * 돈은 반드시 moves_ 한 곳으로만 움직이고, 움직일 때마다 '거래' 시트에 한 줄이 남습니다.
+ * 잔액을 바꾸는 동작은 모두 잠금 안에서 처리해, 동시에 눌러도 돈이 두 번 나가거나 들어오지 않습니다. */
+var ECON = {
+  unit: '냥',
+  tax: 10,
+  vat: 5,
+  quiz: 100,
+  mission: 100,
+  star: 5,
+  send: false,
+  sendMax: 100,
+  depMax: 1000,
+  deps: [
+    { d: 1, r: 2 },
+    { d: 7, r: 10 }
+  ]
+};
+var FUND = 'fund'; // 거래 시트에서 국고를 뜻하는 회원ID
+// '추천 구성으로 시작'을 누르면 넣어 주는 직업, 상품, 주식
+var STARTER = {
+  jobs: [
+    ['은행원', '예금과 통장 보는 법을 친구에게 알려 줍니다.', 120, 2],
+    ['우체부', '안내장과 활동지를 나누어 줍니다.', 100, 2],
+    ['도서 관리인', '학급 문고를 정리하고 빌려준 책을 적습니다.', 100, 2],
+    ['환경 지킴이', '분리배출과 창문 열기를 챙깁니다.', 110, 3],
+    ['칠판 지킴이', '쉬는 시간마다 칠판을 정리합니다.', 100, 2],
+    ['학급 기자', '한 주의 학급 소식을 세 문장으로 씁니다.', 120, 2]
+  ],
+  goods: [
+    ['자리 선택권', '하루 동안 앉고 싶은 자리에 앉습니다.', 300, 3, 1],
+    ['신청곡 재생권', '점심시간에 듣고 싶은 노래 한 곡을 고릅니다.', 150, 5, 0],
+    ['줄 서기 우선권', '줄을 설 때 맨 앞에 섭니다.', 120, 10, 0],
+    ['필기구 교환권', '선생님께 필기구 하나를 받습니다.', 200, 10, 0],
+    ['칭찬 방송권', '칭찬하고 싶은 친구를 학급에 소개합니다.', 80, 0, 0]
+  ],
+  stocks: [
+    ['등불전기', '마을 등불을 만드는 회사', 100],
+    ['솔숲제지', '종이와 공책을 만드는 회사', 80],
+    ['포구수산', '포구 마을의 물고기 가게', 120]
+  ]
+};
+
+/* ----- 설정, 계좌, 돈 움직이기 ----- */
+function econC_(classId) {
+  // 설정은 자주 읽으므로 캐시에 둡니다. 국고 금액은 여기서 쓰지 않습니다.
+  return cached_('e:' + classId, 600, function () {
+    var e = find_('econ', 'classId', classId);
+    return { on: !!e && e.on === 'Y', cfg: ecfg_(e) };
+  });
+}
+function ecfg_(e) {
+  var s = json_(e && e.cfg, {}),
+    o = {};
+  Object.keys(ECON).forEach(function (k) {
+    o[k] = s[k] === undefined ? ECON[k] : s[k];
+  });
+  return o;
+}
+function open_(classId) {
+  var e = find_('econ', 'classId', classId);
+  if (!e || e.on !== 'Y') throw err_('DENY', '학급 경제가 아직 열리지 않았습니다.');
+  return e;
+}
+function locked_(fn) {
+  // 이미 잠근 요청이면 그대로, 아니면 잠그고 돈과 관련된 시트를 새로 읽습니다.
+  if (HELD) return fn();
+  var l = LockService.getScriptLock();
+  if (!l.tryLock(25000)) throw err_('BUSY', '접속이 몰려 있습니다. 잠시 뒤 다시 눌러 주세요.');
+  HELD = true;
+  ['econ', 'accts', 'users'].forEach(function (t) {
+    delete MEM[t];
+  });
+  try {
+    return fn();
+  } finally {
+    SpreadsheetApp.flush();
+    HELD = false;
+    l.releaseLock();
+  }
+}
+function append_(t, list) {
+  // 여러 줄을 한 번에 덧붙입니다.
+  if (!list.length) return;
+  var s = sheet_(t),
+    at = s.getLastRow() + 1,
+    need = at + list.length - 1 - s.getMaxRows();
+  if (need > 0) s.insertRowsAfter(s.getMaxRows(), need + 200);
+  s.getRange(at, 1, list.length, keys_(t).length).setValues(
+    list.map(function (o, i) {
+      o._r = at + i;
+      return line_(t, o);
+    })
+  );
+  if (MEM[t]) MEM[t] = MEM[t].concat(list);
+}
+function tail_(t, n) {
+  // 길어지는 시트는 끝부분만 읽습니다.
+  var s = sheet_(t),
+    last = s.getLastRow(),
+    ks = keys_(t);
+  if (last < 2) return [];
+  var a = Math.max(2, last - n + 1);
+  return s
+    .getRange(a, 1, last - a + 1, ks.length)
+    .getValues()
+    .map(function (r) {
+      var o = {};
+      ks.forEach(function (k, j) {
+        o[k] = dec_(r[j]);
+      });
+      return o;
+    });
+}
+function acct_(uid) {
+  return find_('accts', 'uid', uid) || { uid: uid, cash: '0', jobId: '', want: '', got: '[]', starPaid: '0' };
+}
+function openAccts_(classId, uids) {
+  append_(
+    'accts',
+    uids
+      .filter(function (u, i) {
+        return uids.indexOf(u) === i && !find_('accts', 'uid', u);
+      })
+      .map(function (u) {
+        return { uid: u, classId: classId, cash: '0', jobId: '', want: '', got: '[]', starPaid: '0' };
+      })
+  );
+}
+function saveAccts_(list) {
+  // 몇 줄이면 그 줄만, 많으면 계좌 시트를 한 번에 씁니다.
+  if (list.length < 4)
+    return list.forEach(function (a) {
+      set_('accts', a, {});
+    });
+  var all = rows_('accts');
+  sheet_('accts')
+    .getRange(2, 1, all.length, keys_('accts').length)
+    .setValues(
+      all.map(function (a) {
+        return line_('accts', a);
+      })
+    );
+}
+/* list: { uid, amt(+/-), kind, memo, by }. 한 사람이라도 잔액이 모자라면 아무 돈도 움직이지 않습니다. */
+function moves_(classId, list) {
+  if (!HELD) throw new Error('moves_는 잠금 안에서만 부릅니다.');
+  openAccts_(
+    classId,
+    list.map(function (m) {
+      return m.uid;
+    })
+  );
+  var bal = {},
+    at = now_(),
+    touched = [];
+  var log = list.map(function (m) {
+    var a = acct_(m.uid),
+      b = (bal[m.uid] === undefined ? Number(a.cash) : bal[m.uid]) + m.amt;
+    if (m.amt !== Math.round(m.amt) || !isFinite(m.amt)) throw err_('INPUT', '금액은 정수여야 합니다.');
+    if (b < 0) throw err_('INPUT', '잔액이 모자랍니다.');
+    bal[m.uid] = b;
+    return { at: at, classId: classId, uid: m.uid, kind: m.kind, amt: m.amt, bal: b, memo: m.memo || '', by: m.by || '' };
+  });
+  Object.keys(bal).forEach(function (u) {
+    var a = acct_(u);
+    a.cash = String(bal[u]);
+    touched.push(a);
+  });
+  saveAccts_(touched);
+  append_('ledger', log);
+}
+function fund_(e, amt, kind, memo) {
+  // 국고도 같은 거래 시트에 남깁니다.
+  if (!amt) return;
+  var b = Number(e.fund || 0) + amt;
+  if (b < 0) throw err_('INPUT', '국고가 모자랍니다.');
+  set_('econ', e, { fund: b });
+  append_('ledger', [{ at: now_(), classId: e.classId, uid: FUND, kind: kind, amt: amt, bal: b, memo: memo || '', by: '' }]);
+}
+function pct_(n, p) {
+  return Math.round((n * p) / 100);
+}
+/* 배움 보상. ref가 같으면 한 사람에게 한 번만 줍니다. make(cfg)는 { uid, amt, memo, ref } 목록을 돌려줍니다.
+ * 경제를 켜지 않았거나 접속이 몰려 못 주면 0을 돌려주고, 하던 일은 그대로 끝냅니다. */
+function reward_(classId, make) {
+  var paid = {};
+  try {
+    var C = econC_(classId);
+    if (!C.on) return paid;
+    var list = make(C.cfg).filter(function (r) {
+      return r.amt > 0;
+    });
+    if (!list.length) return paid;
+    locked_(function () {
+      openAccts_(
+        classId,
+        list.map(function (r) {
+          return r.uid;
+        })
+      );
+      var give = list.filter(function (r) {
+        var a = acct_(r.uid),
+          got = json_(a.got, []);
+        if (got.indexOf(r.ref) >= 0) return false;
+        got.push(r.ref);
+        a.got = JSON.stringify(got);
+        return true;
+      });
+      moves_(
+        classId,
+        give.map(function (r) {
+          return { uid: r.uid, amt: r.amt, kind: '배움 보상', memo: r.memo };
+        })
+      );
+      give.forEach(function (r) {
+        paid[r.uid] = r.amt;
+      });
+    });
+  } catch (x) {
+    if (!x || !x.app) console.error('reward', x && x.stack);
+    return {};
+  }
+  return paid;
+}
+function starPay_(me, n) {
+  // 별조각은 지금까지 받은 개수보다 늘어난 만큼만 줍니다.
+  var C = econC_(me.classId);
+  if (!C.on || !C.cfg.star || n <= Number(acct_(me.uid).starPaid || 0)) return 0;
+  try {
+    return locked_(function () {
+      openAccts_(me.classId, [me.uid]);
+      var a = acct_(me.uid),
+        k = n - Number(a.starPaid || 0);
+      if (k <= 0) return 0;
+      a.starPaid = String(n);
+      moves_(me.classId, [{ uid: me.uid, amt: k * C.cfg.star, kind: '별조각', memo: '별조각 ' + k + '개' }]);
+      return k * C.cfg.star;
+    });
+  } catch (x) {
+    if (!x || !x.app) throw x;
+    return 0;
+  }
+}
+
+/* ----- 학생 ----- */
+function live_(t, classId) {
+  return filter_(t, function (o) {
+    return o.classId === classId && o.gone !== 'Y';
+  });
+}
+function mates_(classId) {
+  return filter_('users', function (u) {
+    return u.role === 'student' && u.classId === classId && u.status === '승인';
+  });
+}
+function ripe_(d) {
+  return d.due <= now_();
+}
+function wallet_(b, me) {
+  // 학생 화면에 필요한 것을 한 번에 보냅니다. 다른 학생의 잔액은 보내지 않습니다.
+  var e = find_('econ', 'classId', me.classId);
+  if (!e || e.on !== 'Y') return { on: false };
+  var cfg = ecfg_(e),
+    a = acct_(me.uid),
+    ac = {},
+    hold = {},
+    buys = filter_('buys', function (x) {
+      return x.uid === me.uid;
+    }),
+    mates = mates_(me.classId),
+    tail = tail_('ledger', 2500).filter(function (l) {
+      return l.classId === me.classId;
+    });
+  mates.forEach(function (u) {
+    var j = acct_(u.uid).jobId;
+    if (j) ac[j] = (ac[j] || 0) + 1;
+  });
+  filter_('holds', function (h) {
+    return h.uid === me.uid;
+  }).forEach(function (h) {
+    hold[h.stockId] = h;
+  });
+  return {
+    on: true,
+    cfg: cfg,
+    fund: Number(e.fund || 0),
+    cash: Number(a.cash),
+    jobId: a.jobId,
+    want: a.want,
+    jobs: live_('jobs', me.classId).map(function (j) {
+      return { jobId: j.jobId, name: j.name, duty: j.duty, pay: Number(j.pay), seats: Number(j.seats), n: ac[j.jobId] || 0 };
+    }),
+    goods: live_('goods', me.classId)
+      .filter(function (g) {
+        return g.open === 'Y';
+      })
+      .map(function (g) {
+        return {
+          itemId: g.itemId,
+          name: g.name,
+          desc: g.desc,
+          price: Number(g.price) + pct_(Number(g.price), cfg.vat),
+          stock: Number(g.stock),
+          max: Number(g.max),
+          mine: buys.filter(function (x) {
+            return x.itemId === g.itemId && x.status !== '환불';
+          }).length
+        };
+      }),
+    buys: buys
+      .slice(-40)
+      .reverse()
+      .map(function (x) {
+        return { buyId: x.buyId, name: x.name, price: Number(x.price), status: x.status, at: x.at };
+      }),
+    deps: filter_('deps', function (d) {
+      return d.uid === me.uid && d.status === '맡김';
+    }).map(function (d) {
+      return {
+        depId: d.depId,
+        amt: Number(d.amt),
+        gain: pct_(Number(d.amt), Number(d.rate)),
+        days: Number(d.days),
+        rate: Number(d.rate),
+        due: d.due,
+        ripe: ripe_(d)
+      };
+    }),
+    stocks: live_('stocks', me.classId)
+      .filter(function (s) {
+        return s.open === 'Y' || hold[s.stockId];
+      })
+      .map(function (s) {
+        var h = hold[s.stockId];
+        return {
+          stockId: s.stockId,
+          name: s.name,
+          desc: s.desc,
+          price: Number(s.price),
+          hist: json_(s.hist, []),
+          open: s.open === 'Y',
+          qty: h ? Number(h.qty) : 0,
+          cost: h ? Number(h.cost) : 0
+        };
+      }),
+    friends: cfg.send
+      ? mates
+          .filter(function (u) {
+            return u.uid !== me.uid;
+          })
+          .map(function (u) {
+            return { uid: u.uid, nick: u.nick };
+          })
+      : [],
+    log: tail
+      .filter(function (l) {
+        return l.uid === me.uid;
+      })
+      .slice(-40)
+      .reverse()
+      .map(log1_),
+    fundLog: fundLog_(tail)
+  };
+}
+function log1_(l) {
+  return { at: l.at, kind: l.kind, amt: Number(l.amt), bal: Number(l.bal), memo: l.memo };
+}
+function fundLog_(tail) {
+  return tail
+    .filter(function (l) {
+      return l.uid === FUND && l.kind !== '소비세';
+    })
+    .slice(-15)
+    .reverse()
+    .map(log1_);
+}
+function pick_(t, key, id, classId, what) {
+  var o = find_(t, key, String(id || ''));
+  if (!o || o.classId !== classId || o.gone === 'Y') throw err_('INPUT', '없는 ' + what + '입니다.');
+  return o;
+}
+function applyJob_(b, me) {
+  open_(me.classId);
+  var id = String(b.jobId || '');
+  if (id) {
+    var j = pick_('jobs', 'jobId', id, me.classId, '직업');
+    if (acct_(me.uid).jobId === id) throw err_('INPUT', '이미 맡고 있는 직업입니다.');
+    if (jobCount_(j) >= Number(j.seats)) throw err_('INPUT', '자리가 다 찼습니다.');
+  }
+  openAccts_(me.classId, [me.uid]);
+  set_('accts', acct_(me.uid), { want: id });
+  return wallet_(b, me);
+}
+function jobCount_(j) {
+  return mates_(j.classId).filter(function (u) {
+    return acct_(u.uid).jobId === j.jobId;
+  }).length;
+}
+function buy_(b, me) {
+  var e = open_(me.classId),
+    cfg = ecfg_(e),
+    g = pick_('goods', 'itemId', b.itemId, me.classId, '상품');
+  if (g.open !== 'Y') throw err_('DENY', '지금은 팔지 않는 상품입니다.');
+  if (Number(g.stock) <= 0) throw err_('INPUT', '다 팔렸습니다.');
+  var mine = filter_('buys', function (x) {
+    return x.uid === me.uid && x.itemId === g.itemId && x.status !== '환불';
+  }).length;
+  if (Number(g.max) && mine >= Number(g.max)) throw err_('DENY', '한 사람이 ' + g.max + '개까지 살 수 있습니다.');
+  var vat = pct_(Number(g.price), cfg.vat),
+    pay = Number(g.price) + vat;
+  // 화면에서 본 값과 다르면 사지 않고 새 값을 보여 줍니다.
+  if (b.price !== undefined && Number(b.price) !== pay) throw err_('INPUT', '값이 바뀌었습니다. 마트를 다시 열어 확인해 주세요.');
+  moves_(me.classId, [{ uid: me.uid, amt: -pay, kind: '마트', memo: g.name }]);
+  fund_(e, vat, '소비세', g.name);
+  set_('goods', g, { stock: Number(g.stock) - 1 });
+  add_('buys', {
+    buyId: newId_('b'),
+    classId: me.classId,
+    itemId: g.itemId,
+    uid: me.uid,
+    nick: me.nick,
+    name: g.name,
+    price: pay,
+    vat: vat,
+    status: '보관',
+    at: now_(),
+    uat: ''
+  });
+  return wallet_(b, me);
+}
+function useItem_(b, me) {
+  open_(me.classId);
+  var x = find_('buys', 'buyId', String(b.buyId));
+  if (!x || x.uid !== me.uid) throw err_('INPUT', '없는 물건입니다.');
+  if (x.status !== '보관') throw err_('INPUT', '이미 쓰겠다고 했거나 쓴 물건입니다.');
+  set_('buys', x, { status: '사용신청', uat: now_() });
+  return wallet_(b, me);
+}
+function amount_(v, max, label) {
+  var n = Number(v);
+  if (!isFinite(n) || n !== Math.floor(n) || n < 1) throw err_('INPUT', label + '은 1 이상의 정수로 써 주세요.');
+  if (n > max) throw err_('INPUT', label + '은 ' + max + '까지 쓸 수 있습니다.');
+  return n;
+}
+function deposit_(b, me) {
+  var cfg = ecfg_(open_(me.classId)),
+    amt = amount_(b.amt, 1000000, '예금할 돈'),
+    p = cfg.deps.filter(function (x) {
+      return x.d === Number(b.days);
+    })[0],
+    sum = filter_('deps', function (d) {
+      return d.uid === me.uid && d.status === '맡김';
+    }).reduce(function (s, d) {
+      return s + Number(d.amt);
+    }, 0);
+  if (!p) throw err_('INPUT', '예금 상품을 다시 골라 주세요.');
+  if (sum + amt > cfg.depMax)
+    throw err_('DENY', '예금은 모두 합해 ' + cfg.depMax + cfg.unit + '까지 맡길 수 있습니다. 지금 맡긴 돈은 ' + sum + cfg.unit + '입니다.');
+  moves_(me.classId, [{ uid: me.uid, amt: -amt, kind: '예금', memo: p.d + '일 예금' }]);
+  add_('deps', {
+    depId: newId_('d'),
+    classId: me.classId,
+    uid: me.uid,
+    amt: amt,
+    rate: p.r,
+    days: p.d,
+    due: Utilities.formatDate(new Date(Date.now() + p.d * 86400000), 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss'),
+    status: '맡김',
+    at: now_()
+  });
+  return wallet_(b, me);
+}
+function withdraw_(b, me) {
+  open_(me.classId);
+  var d = find_('deps', 'depId', String(b.depId));
+  if (!d || d.uid !== me.uid || d.status !== '맡김') throw err_('INPUT', '없는 예금입니다.');
+  var ripe = ripe_(d);
+  if (!ripe && b.early !== true) throw err_('INPUT', '아직 만기가 되지 않았습니다.');
+  var gain = ripe ? pct_(Number(d.amt), Number(d.rate)) : 0;
+  set_('deps', d, { status: ripe ? '만기' : '해지' }); // 먼저 닫아 두 번 찾는 일을 막습니다.
+  moves_(me.classId, [
+    { uid: me.uid, amt: Number(d.amt) + gain, kind: ripe ? '예금 만기' : '예금 해지', memo: d.days + '일 예금' + (gain ? ' 이자 ' + gain : '') }
+  ]);
+  return wallet_(b, me);
+}
+function trade_(b, me) {
+  // 사고파는 값은 언제나 서버의 지금 가격입니다.
+  open_(me.classId);
+  var s = pick_('stocks', 'stockId', b.stockId, me.classId, '주식'),
+    sell = b.side === 'sell',
+    n = amount_(b.qty, 10000, '수량'),
+    price = Number(s.price),
+    key = me.uid + ':' + s.stockId,
+    h = find_('holds', 'key', key),
+    q = h ? Number(h.qty) : 0,
+    cost = h ? Number(h.cost) : 0;
+  if (b.price !== undefined && Number(b.price) !== price) throw err_('INPUT', '주가가 ' + price + '(으)로 바뀌었습니다. 다시 확인해 주세요.');
+  if (!sell && s.open !== 'Y') throw err_('DENY', '지금은 살 수 없는 주식입니다.');
+  if (sell && q < n) throw err_('INPUT', '가진 주식보다 많이 팔 수 없습니다.');
+  moves_(me.classId, [{ uid: me.uid, amt: (sell ? 1 : -1) * price * n, kind: sell ? '주식 팔기' : '주식 사기', memo: s.name + ' ' + n + '주' }]);
+  var p = sell ? { qty: q - n, cost: q === n ? 0 : Math.round((cost * (q - n)) / q) } : { qty: q + n, cost: cost + price * n };
+  if (h) set_('holds', h, p);
+  else add_('holds', { key: key, classId: me.classId, uid: me.uid, stockId: s.stockId, qty: p.qty, cost: p.cost });
+  return wallet_(b, me);
+}
+function send_(b, me) {
+  var cfg = ecfg_(open_(me.classId)),
+    amt = amount_(b.amt, 1000000, '보낼 돈'),
+    to = mates_(me.classId).filter(function (u) {
+      return u.uid === b.uid && u.uid !== me.uid;
+    })[0];
+  if (!cfg.send) throw err_('DENY', '지금은 친구에게 돈을 보낼 수 없습니다.');
+  if (!to) throw err_('INPUT', '받을 친구를 다시 골라 주세요.');
+  var day = now_().slice(0, 10),
+    today = tail_('ledger', 2500).reduce(function (s, l) {
+      return l.uid === me.uid && l.kind === '보냄' && l.at.slice(0, 10) === day ? s - Number(l.amt) : s;
+    }, 0);
+  if (today + amt > cfg.sendMax)
+    throw err_('LIMIT', '하루에 ' + cfg.sendMax + cfg.unit + '까지 보낼 수 있습니다. 오늘 보낸 돈은 ' + today + cfg.unit + '입니다.');
+  var memo = str_(b.memo, 40, '남길 말');
+  moves_(me.classId, [
+    { uid: me.uid, amt: -amt, kind: '보냄', memo: to.nick + (memo ? ' · ' + memo : ''), by: to.uid },
+    { uid: to.uid, amt: amt, kind: '받음', memo: me.nick + (memo ? ' · ' + memo : ''), by: me.uid }
+  ]);
+  return wallet_(b, me);
+}
+
+/* ----- 교사 ----- */
+function tEcon_(b, me) {
+  var c = own_(me, b.classId),
+    e = find_('econ', 'classId', c.classId),
+    cfg = ecfg_(e);
+  if (!e || e.on !== 'Y') return { on: false, was: !!e, cfg: cfg };
+  var jobs = live_('jobs', c.classId),
+    stocks = live_('stocks', c.classId),
+    price = {},
+    dep = {},
+    stk = {},
+    jn = {},
+    nick = {},
+    tail = tail_('ledger', 2500).filter(function (l) {
+      return l.classId === c.classId;
+    });
+  stocks.forEach(function (s) {
+    price[s.stockId] = Number(s.price);
+  });
+  jobs.forEach(function (j) {
+    jn[j.jobId] = j.name;
+  });
+  filter_('deps', function (d) {
+    return d.classId === c.classId && d.status === '맡김';
+  }).forEach(function (d) {
+    dep[d.uid] = (dep[d.uid] || 0) + Number(d.amt);
+  });
+  filter_('holds', function (h) {
+    return h.classId === c.classId;
+  }).forEach(function (h) {
+    stk[h.uid] = (stk[h.uid] || 0) + Number(h.qty) * (price[h.stockId] || 0);
+  });
+  var list = mates_(c.classId)
+    .map(function (u) {
+      var a = acct_(u.uid),
+        o = {
+          uid: u.uid,
+          no: u.no,
+          nick: u.nick,
+          cash: Number(a.cash),
+          dep: dep[u.uid] || 0,
+          stock: stk[u.uid] || 0,
+          jobId: jn[a.jobId] ? a.jobId : '',
+          want: jn[a.want] ? a.want : ''
+        };
+      o.total = o.cash + o.dep + o.stock;
+      nick[u.uid] = u.nick;
+      return o;
+    })
+    .sort(function (x, y) {
+      return (Number(x.no) || 999) - (Number(y.no) || 999);
+    });
+  return {
+    on: true,
+    cfg: cfg,
+    fund: Number(e.fund || 0),
+    paid: e.paid,
+    list: list,
+    jobs: jobs.map(function (j) {
+      return { jobId: j.jobId, name: j.name, duty: j.duty, pay: Number(j.pay), seats: Number(j.seats) };
+    }),
+    goods: live_('goods', c.classId).map(function (g) {
+      return {
+        itemId: g.itemId,
+        name: g.name,
+        desc: g.desc,
+        price: Number(g.price),
+        stock: Number(g.stock),
+        max: Number(g.max),
+        open: g.open === 'Y'
+      };
+    }),
+    stocks: stocks.map(function (s) {
+      return { stockId: s.stockId, name: s.name, desc: s.desc, price: Number(s.price), hist: json_(s.hist, []), open: s.open === 'Y' };
+    }),
+    buys: filter_('buys', function (x) {
+      return x.classId === c.classId;
+    })
+      .slice(-200)
+      .reverse()
+      .sort(function (x, y) {
+        return (y.status === '사용신청' ? 1 : 0) - (x.status === '사용신청' ? 1 : 0);
+      })
+      .slice(0, 40)
+      .map(function (x) {
+        return { buyId: x.buyId, name: x.name, nick: nick[x.uid] || x.nick, price: Number(x.price), status: x.status, at: x.uat || x.at };
+      }),
+    log: tail
+      .slice(-120)
+      .reverse()
+      .map(function (l) {
+        var o = log1_(l);
+        o.who = l.uid === FUND ? '국고' : nick[l.uid] || '삭제한 학생';
+        return o;
+      }),
+    fundLog: fundLog_(tail)
+  };
+}
+function saveEcon_(b, me) {
+  var c = own_(me, b.classId),
+    e = find_('econ', 'classId', c.classId),
+    old = ecfg_(e),
+    s = b.cfg || old,
+    seen = {},
+    cfg = {
+      unit: str_(s.unit, 4, '돈의 이름', true),
+      tax: int_(s.tax, 0, 50, 10),
+      vat: int_(s.vat, 0, 50, 5),
+      quiz: int_(s.quiz, 0, 10000, 100),
+      mission: int_(s.mission, 0, 10000, 100),
+      star: int_(s.star, 0, 1000, 5),
+      send: s.send === true,
+      sendMax: int_(s.sendMax, 1, 100000, 100),
+      depMax: int_(s.depMax, 0, 1000000, 1000),
+      deps: (Array.isArray(s.deps) ? s.deps : [])
+        .slice(0, 4)
+        .map(function (d) {
+          return { d: int_(d.d, 1, 90, 1), r: int_(d.r, 0, 100, 0) };
+        })
+        .filter(function (d) {
+          return seen[d.d] ? false : (seen[d.d] = true);
+        })
+        .sort(function (x, y) {
+          return x.d - y.d;
+        })
+    };
+  var first = !e;
+  if (first) e = add_('econ', { classId: c.classId, on: 'N', cfg: '', fund: 0, paid: '', at: now_() });
+  set_('econ', e, { on: b.on === false ? 'N' : 'Y', cfg: JSON.stringify(cfg) });
+  if (first && b.starter) starter_(c.classId);
+  log_(me, '학급 경제 ' + (b.on === false ? '닫기' : '저장'), c.name);
+  return tEcon_(b, me);
+}
+function starter_(id) {
+  append_(
+    'jobs',
+    STARTER.jobs.map(function (j) {
+      return { jobId: newId_('j'), classId: id, name: j[0], duty: j[1], pay: j[2], seats: j[3], gone: '' };
+    })
+  );
+  append_(
+    'goods',
+    STARTER.goods.map(function (g) {
+      return { itemId: newId_('i'), classId: id, name: g[0], desc: g[1], price: g[2], stock: g[3] || 30, max: g[4], open: 'Y', gone: '' };
+    })
+  );
+  append_(
+    'stocks',
+    STARTER.stocks.map(function (s) {
+      return {
+        stockId: newId_('k'),
+        classId: id,
+        name: s[0],
+        desc: s[1],
+        price: s[2],
+        hist: JSON.stringify([{ at: now_().slice(0, 10), p: s[2], t: '' }]),
+        open: 'Y',
+        gone: ''
+      };
+    })
+  );
+}
+// 직업·상품·주식을 만들거나 고치거나 지우는 공통 함수
+function put_(t, key, prefix, what, b, me, p) {
+  var c = own_(me, b.classId);
+  open_(c.classId);
+  var o = b[key] ? pick_(t, key, b[key], c.classId, what) : null;
+  if (b.del) {
+    if (!o) throw err_('INPUT', '없는 ' + what + '입니다.');
+    set_(t, o, { gone: 'Y' });
+  } else if (o) set_(t, o, p(o));
+  else {
+    if (live_(t, c.classId).length >= 40) throw err_('LIMIT', what + '은 40개까지 만들 수 있습니다.');
+    var n = p(null);
+    n[key] = newId_(prefix);
+    n.classId = c.classId;
+    n.gone = '';
+    o = add_(t, n);
+  }
+  log_(me, what + (b.del ? ' 삭제' : ' 저장'), o.name);
+  return o;
+}
+function saveJob_(b, me) {
+  put_('jobs', 'jobId', 'j', '직업', b, me, function () {
+    return {
+      name: str_(b.name, 12, '직업 이름', true),
+      duty: str_(b.duty, 80, '하는 일'),
+      pay: int_(b.pay, 0, 100000, 100),
+      seats: int_(b.seats, 1, 40, 1)
+    };
+  });
+  return tEcon_(b, me);
+}
+function setJob_(b, me) {
+  // jobId가 비면 직업을 거둡니다. 신청을 받아들일 때도 이 동작을 씁니다.
+  var u = find_('users', 'uid', String(b.uid));
+  if (!u || u.role !== 'student') throw err_('INPUT', '없는 학생입니다.');
+  own_(me, u.classId);
+  open_(u.classId);
+  openAccts_(u.classId, [u.uid]);
+  var a = acct_(u.uid),
+    id = String(b.jobId || '');
+  if (b.deny) set_('accts', a, { want: '' });
+  else {
+    if (id && a.jobId !== id) {
+      var j = pick_('jobs', 'jobId', id, u.classId, '직업');
+      if (jobCount_(j) >= Number(j.seats)) throw err_('INPUT', j.name + '은(는) 자리가 다 찼습니다.');
+    }
+    set_('accts', a, { jobId: id, want: a.want === id ? '' : a.want });
+  }
+  b.classId = u.classId;
+  return tEcon_(b, me);
+}
+function payday_(b, me) {
+  // 급여를 한 번에 주고, 소득세를 떼어 국고에 넣습니다.
+  var c = own_(me, b.classId),
+    e = open_(c.classId),
+    cfg = ecfg_(e),
+    day = now_().slice(0, 10),
+    jobs = {},
+    tax = 0,
+    total = 0;
+  if (e.paid.slice(0, 10) === day && b.again !== true) throw err_('INPUT', '오늘 이미 급여를 주었습니다.');
+  live_('jobs', c.classId).forEach(function (j) {
+    jobs[j.jobId] = j;
+  });
+  var list = mates_(c.classId)
+    .map(function (u) {
+      var j = jobs[acct_(u.uid).jobId];
+      if (!j || !Number(j.pay)) return null;
+      var t = pct_(Number(j.pay), cfg.tax);
+      tax += t;
+      total += Number(j.pay);
+      return { uid: u.uid, amt: Number(j.pay) - t, kind: '급여', memo: j.name + ' ' + j.pay + (t ? ' - 소득세 ' + t : '') };
+    })
+    .filter(Boolean);
+  if (!list.length) throw err_('INPUT', '급여를 받을 직업이 정해진 학생이 없습니다.');
+  moves_(c.classId, list);
+  fund_(e, tax, '소득세', list.length + '명 급여');
+  set_('econ', e, { paid: now_() });
+  log_(me, '급여', list.length + '명 ' + total);
+  var o = tEcon_(b, me);
+  o.done = { n: list.length, total: total, tax: tax };
+  return o;
+}
+function grant_(b, me) {
+  // 상금(+)과 벌금(-). 벌금은 가진 돈까지만 걷고 국고로 들어갑니다.
+  var c = own_(me, b.classId),
+    e = open_(c.classId),
+    fine = b.fine === true,
+    amt = amount_(b.amt, 100000, '금액'),
+    memo = str_(b.memo, 60, '이유', true),
+    ok = {},
+    sum = 0;
+  mates_(c.classId).forEach(function (u) {
+    ok[u.uid] = 1;
+  });
+  var ids = (Array.isArray(b.uids) ? b.uids : []).filter(function (u, i, a) {
+    return ok[u] && a.indexOf(u) === i;
+  });
+  if (!ids.length) throw err_('INPUT', '학생을 골라 주세요.');
+  var list = ids
+    .map(function (u) {
+      var v = fine ? Math.min(amt, Number(acct_(u).cash)) : amt;
+      sum += v;
+      return { uid: u, amt: fine ? -v : v, kind: fine ? '벌금' : '상금', memo: memo };
+    })
+    .filter(function (m) {
+      return m.amt;
+    });
+  if (list.length) moves_(c.classId, list);
+  if (fine) fund_(e, sum, '벌금', memo);
+  log_(me, fine ? '벌금' : '상금', ids.length + '명 ' + sum + ' ' + memo);
+  var o = tEcon_(b, me);
+  o.done = { n: list.length, total: sum };
+  return o;
+}
+function spendFund_(b, me) {
+  var c = own_(me, b.classId),
+    memo = str_(b.memo, 60, '쓴 곳', true);
+  fund_(open_(c.classId), -amount_(b.amt, 10000000, '금액'), '국고 사용', memo);
+  log_(me, '국고 사용', memo);
+  return tEcon_(b, me);
+}
+function saveItem_(b, me) {
+  put_('goods', 'itemId', 'i', '상품', b, me, function () {
+    return {
+      name: str_(b.name, 16, '상품 이름', true),
+      desc: str_(b.desc, 80, '설명'),
+      price: int_(b.price, 1, 100000, 100),
+      stock: int_(b.stock, 0, 999, 1),
+      max: int_(b.max, 0, 99, 0),
+      open: b.open === false ? 'N' : 'Y'
+    };
+  });
+  return tEcon_(b, me);
+}
+function itemDone_(b, me) {
+  // done: 사용 완료, back: 쿠폰함으로 되돌림, refund: 돈을 돌려줌
+  var x = find_('buys', 'buyId', String(b.buyId));
+  if (!x) throw err_('INPUT', '없는 물건입니다.');
+  own_(me, x.classId);
+  var e = open_(x.classId);
+  if (x.status === '환불' || (x.status === '사용완료' && b.op !== 'back')) throw err_('INPUT', '이미 끝난 물건입니다.');
+  if (b.op === 'refund') {
+    var g = find_('goods', 'itemId', x.itemId),
+      vat = Math.min(Number(x.vat || 0), Number(e.fund || 0));
+    set_('buys', x, { status: '환불', uat: now_() });
+    moves_(x.classId, [{ uid: x.uid, amt: Number(x.price), kind: '환불', memo: x.name }]);
+    fund_(e, -vat, '소비세', x.name + ' 환불');
+    if (g) set_('goods', g, { stock: Number(g.stock) + 1 });
+  } else set_('buys', x, { status: b.op === 'back' ? '보관' : '사용완료', uat: now_() });
+  b.classId = x.classId;
+  return tEcon_(b, me);
+}
+function saveStock_(b, me) {
+  if (b.del) {
+    // 회사를 없애면 가진 학생에게 지금 주가로 돌려줍니다.
+    own_(me, b.classId);
+    var x = pick_('stocks', 'stockId', b.stockId, b.classId, '주식'),
+      hs = filter_('holds', function (h) {
+        return h.stockId === x.stockId && Number(h.qty) > 0;
+      });
+    if (hs.length)
+      moves_(
+        b.classId,
+        hs.map(function (h) {
+          return { uid: h.uid, amt: Number(h.qty) * Number(x.price), kind: '주식 정리', memo: x.name + ' ' + h.qty + '주' };
+        })
+      );
+    hs.forEach(function (h) {
+      set_('holds', h, { qty: 0, cost: 0 });
+    });
+  }
+  put_('stocks', 'stockId', 'k', '주식', b, me, function (o) {
+    // 가격이 바뀌면 소식과 함께 기록을 남깁니다. 최근 30번까지 보관합니다.
+    var p = int_(b.price, 1, 100000, 100),
+      h = o ? json_(o.hist, []) : [],
+      t = str_(b.news, 60, '소식');
+    if (!o || Number(o.price) !== p || t) h.push({ at: now_().slice(0, 16), p: p, t: t });
+    return {
+      name: str_(b.name, 10, '회사 이름', true),
+      desc: str_(b.desc, 60, '설명'),
+      price: p,
+      hist: JSON.stringify(h.slice(-30)),
+      open: b.open === false ? 'N' : 'Y'
+    };
+  });
+  return tEcon_(b, me);
 }

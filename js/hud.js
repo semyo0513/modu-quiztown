@@ -24,7 +24,8 @@
     ]
   };
   UI.hud = () => {
-    const d = DOCK[student() ? 's' : 't'];
+    const d = [...DOCK[student() ? 's' : 't']];
+    if (student() && QT.me.econ) d.splice(2, 0, ['purse', '지갑', () => UI.wallet()]);
     $('dock').innerHTML = d.map(([i, n], k) => `<button type="button" data-k="${k}">${icon[i]}<span>${n}</span></button>`).join('');
     $('dock')
       .querySelectorAll('button')
@@ -43,7 +44,7 @@
     UI.face($('me-face'), me.avatar);
     $('me-nick').textContent = me.nick;
     $('me-sub').innerHTML = student()
-      ? `<span class="st">${icon.star}${G.stars.size}</span> ${esc(me.groupName || '모둠 없음')}`
+      ? `<span class="st">${icon.star}${G.stars.size}</span>${me.econ ? `<span class="st co">${icon.coin}${Number(me.econ.cash).toLocaleString('ko-KR')}</span>` : ''}<span>${esc(me.groupName || '모둠 없음')}</span>`
       : esc(QT.village?.name || '교사');
   };
 
@@ -136,6 +137,11 @@
       const r = await QT.api('saveWorld', { stars: [...G.stars], zones: [...G.zones] });
       QT.me.stars = r.stars;
       QT.me.zones = r.zones;
+      if (r.pay && QT.me.econ) {
+        QT.me.econ.cash += r.pay;
+        UI.hudMe();
+        QT.toast(`별조각 보상으로 ${r.pay}${QT.josa(QT.me.econ.unit, '을', '를')} 받았습니다.`);
+      }
     } catch {
       dirty = true;
     }
@@ -176,6 +182,7 @@
       else if (c === 'KeyT') says();
       else if (c === 'KeyQ' && student()) UI.quizzes();
       else if (c === 'KeyB' && student()) UI.missions();
+      else if (c === 'KeyP' && student() && QT.me.econ) UI.wallet();
     }
   });
 
@@ -246,7 +253,7 @@
       ]
         .map(([v, n]) => `<label><input type="radio" name="stick" value="${v}" ${QT.pref.stick === v ? 'checked' : ''}><span>${n}</span></label>`)
         .join('')}</fieldset>
-      <label class="check"><input type="checkbox" name="sound" ${QT.pref.sound ? 'checked' : ''}><span>소리 켜기</span></label><p class="keys">방향키나 WASD로 걷고 Shift로 뛰기, 스페이스로 열기, M 지도, T 말하기</p>
+      <label class="check"><input type="checkbox" name="sound" ${QT.pref.sound ? 'checked' : ''}><span>소리 켜기</span></label><p class="keys">방향키나 WASD로 걷고 Shift로 뛰기, 스페이스로 열기, M 지도, P 지갑, T 말하기</p>
       <div class="row"><button type="button" class="ghost" data-p>비밀번호 바꾸기</button><button type="button" class="ghost" data-o>로그아웃</button></div>`
       });
     UI.face(m.el.querySelector('canvas'), me.avatar);

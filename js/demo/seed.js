@@ -14,7 +14,7 @@ QT.demoReady = new Promise(resolve =>
         NICK = ['하늘', '도토리', '새벽별', '감자', '물결', '모래', '단풍', '호두', '유자', '바람', '참새', '구름'],
         w = QT.world,
         T = w.T;
-      if (P.getProperty('SEEDED') !== '3') {
+      if (P.getProperty('SEEDED') !== '4') {
         window.__demoReset();
         const quiet = Logger.log;
         Logger.log = () => {};
@@ -40,6 +40,7 @@ QT.demoReady = new Promise(resolve =>
         ['1모둠', '2모둠', '3모둠'].forEach(name => call('saveGroups', { classId: c.classId, name }, t));
         d = call('classDetail', { classId: c.classId }, t);
         d.students.slice(0, 11).forEach((s, i) => call('setStudent', { op: 'group', uid: s.uid, groupId: d.groups[i % 3].groupId }, t));
+        call('saveEcon', { classId: c.classId, starter: true }, t); // 퀴즈·미션 보상이 쌓이도록 먼저 켭니다
         const q1 = call('saveQuiz', { title: '국어 한 바퀴', open: true, wide: true, classIds: [c.classId], qs: QT.SAMPLE }, t).quizId;
         call(
           'saveQuiz',
@@ -186,7 +187,37 @@ QT.demoReady = new Promise(resolve =>
         call('chatSend', { text: '소리 모으기는 점심시간에 같이 나가자' }, tk[3]);
         call('chatSend', { text: '좋아! 분수대 쪽부터 가 보자' }, tk[6]);
         call('ask', { text: '의인법과 활유법은 어떻게 달라요?' }, tk[4]);
-        P.setProperty('SEEDED', '3');
+        // 학급 경제: 직업, 급여, 주가 소식, 마트 신청까지 조금 진행된 상태
+        const eco = (a, x) => call(a, { classId: c.classId, ...x }, t);
+        let e = eco('tEcon');
+        const who = n => e.list.find(x => x.nick === n).uid,
+          jid = n => e.jobs.find(x => x.name === n).jobId;
+        eco('grant', { uids: e.list.map(x => x.uid), amt: 300, memo: '첫 용돈' });
+        [
+          ['도토리', '은행원'],
+          ['새벽별', '우체부'],
+          ['감자', '도서 관리인'],
+          ['물결', '환경 지킴이'],
+          ['모래', '학급 기자']
+        ].forEach(([n, j]) => eco('setJob', { uid: who(n), jobId: jid(j) }));
+        eco('payday');
+        call('applyJob', { jobId: jid('환경 지킴이') }, tk[8]);
+        [
+          ['등불전기', 108, '밤 산책하는 사람이 늘었습니다'],
+          ['솔숲제지', 74, '종이 아껴 쓰기 운동이 시작됐습니다'],
+          ['등불전기', 121, '축제에 쓸 등불을 주문받았습니다'],
+          ['포구수산', 112, '바람이 세서 배가 쉬었습니다'],
+          ['등불전기', 115, '재료값이 조금 올랐습니다']
+        ].forEach(([n, price, news]) => {
+          const k = e.stocks.find(x => x.name === n);
+          e = eco('saveStock', { stockId: k.stockId, name: k.name, desc: k.desc, price, news });
+        });
+        const shop = call('wallet', {}, tk[2]);
+        call('trade', { stockId: shop.stocks[0].stockId, side: 'buy', qty: 1 }, tk[2]);
+        call('deposit', { amt: 100, days: 7 }, tk[1]);
+        const got = call('buy', { itemId: shop.goods.find(x => x.name === '신청곡 재생권').itemId }, tk[2]);
+        call('useItem', { buyId: got.buys[0].buyId }, tk[2]);
+        P.setProperty('SEEDED', '4');
       }
       // 바깥 '미션 교실' 흉내
       window.__demoFetch = u => {

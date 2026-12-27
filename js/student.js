@@ -12,7 +12,7 @@
       const r = await QT.api('me');
       QT.quizzes = r.quizzes;
       Object.assign(QT.me, { groupId: r.me.groupId, groupName: r.me.groupName });
-      UI.hudMe();
+      UI.setMoney(r.me.econ);
       m.set(
         r.quizzes.length
           ? `<ul class="cards">${r.quizzes.map(q => `<li><div><h3>${esc(q.title)}</h3><p>등불 ${q.lamps}/${q.n}${q.lamps ? ` · ${q.score}점` : ''}${q.done ? ' · 완주' : ''}</p><span class="bar"><i style="width:${q.n ? (q.lamps / q.n) * 100 : 0}%"></i></span></div><button type="button" class="main" data-id="${esc(q.quizId)}" data-done="${q.done ? 1 : ''}">${q.done ? '다시 도전' : q.lamps ? '이어 하기' : '시작'}</button>${q.done ? `<button type="button" class="ghost" data-see="${esc(q.quizId)}">결과 보기</button>` : ''}</li>`).join('')}</ul>${G.quiz ? '<button type="button" class="ghost" data-free>퀴즈를 멈추고 마을 산책하기</button>' : ''}`
@@ -188,8 +188,9 @@
         QT.sfx('big');
       }
       UI.quest();
+      if (r.pay && QT.me.econ) UI.setMoney({ ...QT.me.econ, cash: QT.me.econ.cash + r.pay });
       m.set(
-        `<div class="score"><strong>${r.score}<small>점</small></strong><p>${esc(S.title)}<br>한 번에 맞힌 문제 ${r.first}/${r.n} · ${UI.time(r.sec)}</p></div>${r.review.length ? `<h3>다시 볼 문제</h3><ul class="review">${r.review.map(x => `<li><p>${esc(x.q)}</p><b>${esc(x.a)}</b>${x.x ? `<small>${esc(x.x)}</small>` : ''}</li>`).join('')}</ul>` : '<p class="empty">모든 문제를 한 번에 맞혔습니다.</p>'}<div class="row end"><button type="button" class="ghost" data-f>마을 산책하기</button>${student() ? '<button type="button" class="main" data-q>다른 모험 고르기</button>' : ''}</div>`
+        `<div class="score"><strong>${r.score}<small>점</small></strong><p>${esc(S.title)}<br>한 번에 맞힌 문제 ${r.first}/${r.n} · ${UI.time(r.sec)}</p>${r.pay && QT.me.econ ? `<p class="earn">${QT.icon.coin} ${r.pay}${esc(QT.josa(QT.me.econ.unit, '을', '를'))} 벌었습니다</p>` : ''}</div>${r.review.length ? `<h3>다시 볼 문제</h3><ul class="review">${r.review.map(x => `<li><p>${esc(x.q)}</p><b>${esc(x.a)}</b>${x.x ? `<small>${esc(x.x)}</small>` : ''}</li>`).join('')}</ul>` : '<p class="empty">모든 문제를 한 번에 맞혔습니다.</p>'}<div class="row end"><button type="button" class="ghost" data-f>마을 산책하기</button>${student() ? '<button type="button" class="main" data-q>다른 모험 고르기</button>' : ''}</div>`
       );
       m.el.querySelector('[data-f]').onclick = () => {
         m.close();
@@ -213,6 +214,7 @@
     if (id === 'help') return t ? UI.console('asks') : UI.help();
     if (id === 'office') return t ? UI.console('reviews') : UI.missions(true);
     if (id === 'board') return t ? UI.console('missions') : UI.missions();
+    if (['bank', 'mart', 'jobs', 'market'].includes(id)) return UI[id]();
   };
 
   /* ===== 미션 ===== */

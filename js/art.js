@@ -49,7 +49,8 @@
     c.quadraticCurveTo(X + W / 2, Y + 13, X + W - 15, Y + 5);
     c.stroke();
   }
-  const house = (n, col) => ({
+  // mark를 주면 지붕 앞에 간판을 답니다: 은행 동전, 마트 바구니, 거래소 그래프
+  const house = (n, col, mark) => ({
     w: n * T + 24,
     h: 3 * T + 30,
     f(c) {
@@ -79,6 +80,16 @@
         c.strokeRect(a, -39, b, 22);
       }
       roof(c, X - 6, -112, W + 12, 72, col);
+      if (!mark) return;
+      c.fillStyle = '#5b3a28';
+      E(c, 0, -60, 21, 21);
+      c.fillStyle = '#fff5df';
+      E(c, 0, -60, 18, 18);
+      c.save();
+      c.translate(0, -60);
+      c.lineCap = c.lineJoin = 'round';
+      mark(c);
+      c.restore();
     }
   });
   const tree = (p, cherry) => ({
@@ -238,6 +249,52 @@
     house3b: house(3, '#4b4a5c'),
     house4a: house(4, '#3d5560'),
     house4b: house(4, '#5a4a48'),
+    house4c: house(4, '#2f6f5f', c => {
+      c.fillStyle = '#f2b61f';
+      E(c, 0, 0, 11, 11);
+      c.fillStyle = '#fff5df';
+      c.fillRect(-4, -4, 8, 8);
+    }),
+    house4d: house(4, '#a8452f', c => {
+      c.strokeStyle = '#a8452f';
+      c.lineWidth = 2.6;
+      c.beginPath();
+      c.arc(0, -2, 7, Math.PI, 0);
+      c.stroke();
+      c.fillStyle = '#d8402f';
+      c.beginPath();
+      c.moveTo(-11, -2);
+      c.lineTo(11, -2);
+      c.lineTo(8, 9);
+      c.lineTo(-8, 9);
+      c.fill();
+    }),
+    house3c: house(3, '#3b5a8a', c => {
+      c.strokeStyle = '#d8402f';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.moveTo(-10, 6);
+      c.lineTo(-3, -2);
+      c.lineTo(2, 3);
+      c.lineTo(10, -8);
+      c.stroke();
+    }),
+    jobs: board('#e3c08a', c => {
+      for (const [x, k] of [
+        [-40, '#cfe8f0'],
+        [-12, '#fffaf0'],
+        [16, '#ffe08a']
+      ]) {
+        c.fillStyle = k;
+        R(c, x, -62, 24, 32, 2);
+        c.fillStyle = '#17606d';
+        E(c, x + 12, -54, 4.5, 4.5);
+        c.fillStyle = '#17333a88';
+        c.fillRect(x + 4, -45, 16, 2);
+        c.fillRect(x + 4, -40, 16, 2);
+        c.fillRect(x + 4, -35, 10, 2);
+      }
+    }),
     tree0: tree(['#2f6b4d', '#3f8560', '#58a077']),
     tree1: tree(['#a9572c', '#cd7436', '#ea9a4e']),
     tree2: tree(['#a98a2a', '#cdab3c', '#e9cd66']),

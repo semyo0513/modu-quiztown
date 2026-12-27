@@ -1,4 +1,4 @@
-/* 교사 관리 화면: 학급, 퀴즈, 미션, 검수, 결과, 질문, 교사 승인 */
+/* 교사 관리 화면: 학급, 퀴즈, 미션, 검수, 결과, 경제, 질문, 교사 승인 */
 (function () {
   'use strict';
   const { $, esc, ui: UI, game: G } = QT,
@@ -60,6 +60,7 @@
       ['missions', '미션'],
       ['reviews', '검수', home.todo.subs],
       ['stats', '결과'],
+      ['econ', '경제', home.todo.econ],
       ['asks', '질문', home.todo.asks]
     ];
     if (home.me.role === 'admin') T.push(['teachers', '교사 승인', home.todo.teachers]);
@@ -225,7 +226,7 @@
           const q = L[b.dataset.del];
           await api('setQuiz', { quizId: q.quizId, op: 'delete' });
           await refresh();
-          QT.toast(`'${q.title}'을 지웠습니다.`, {
+          QT.toast(`퀴즈를 지웠습니다: ${q.title}`, {
             label: '되돌리기',
             run: async () => {
               await api('setQuiz', { quizId: q.quizId, op: 'restore' });
@@ -267,7 +268,7 @@
           const m = L[b.dataset.del];
           await api('setMission', { missionId: m.missionId, op: 'delete' });
           await refresh();
-          QT.toast(`'${m.title}'을 지웠습니다.`, {
+          QT.toast(`미션을 지웠습니다: ${m.title}`, {
             label: '되돌리기',
             run: async () => {
               await api('setMission', { missionId: m.missionId, op: 'restore' });
@@ -348,6 +349,9 @@
           ])
         );
     },
+
+    /* ----- 학급 경제: t-economy.js ----- */
+    econ: (set, box) => QT.teacherEcon(set, box, cid, refresh),
 
     async asks(set, box) {
       const r = await api('asks', { classId: cid });
