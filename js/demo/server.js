@@ -175,6 +175,61 @@ var TABLES = {
     }
   ],
   holds: ['보유주식', { key: '보유ID', classId: '학급ID', uid: '회원ID', stockId: '주식ID', qty: '수량', cost: '산값합계' }],
+  diary: [
+    '투자일지',
+    {
+      diaryId: '일지ID',
+      classId: '학급ID',
+      uid: '회원ID',
+      nick: '별명',
+      stockId: '주식ID',
+      name: '회사',
+      side: '구분',
+      qty: '수량',
+      price: '주가',
+      kind: '근거',
+      why: '이유',
+      gain: '손익',
+      at: '시각',
+      look: '돌아보기',
+      lat: '돌아본시각',
+      note: '선생님한마디',
+      prize: '상금'
+    }
+  ],
+  meets: [
+    '회의',
+    {
+      meetId: '회의ID',
+      classId: '학급ID',
+      title: '주제',
+      step: '단계',
+      round: '차수',
+      picks: '후보',
+      tally: '표',
+      voted: '투표한학생',
+      due: '마감',
+      won: '결과',
+      spent: '쓴돈',
+      at: '연시각',
+      rat: '끝난시각'
+    }
+  ],
+  props: [
+    '제안',
+    {
+      propId: '제안ID',
+      classId: '학급ID',
+      meetId: '회의ID',
+      uid: '회원ID',
+      nick: '별명',
+      title: '제안',
+      amt: '금액',
+      why: '이유',
+      gone: '삭제',
+      at: '시각'
+    }
+  ],
   logs: ['로그', { at: '시각', who: '아이디', role: '역할', act: '동작', detail: '내용' }]
 };
 
@@ -186,7 +241,7 @@ function routes_() {
   return {
     ping: [
       function () {
-        return { v: 4 };
+        return { v: 5 };
       },
       '',
       0
@@ -251,12 +306,20 @@ function routes_() {
     saveItem: [saveItem_, 't', 1],
     itemDone: [itemDone_, 't', 1],
     saveStock: [saveStock_, 't', 1],
-    findStock: [findStock_, 't', 0]
+    findStock: [findStock_, 't', 0],
+    // 투자 일지와 국고 회의
+    saveLook: [saveLook_, 's', 0],
+    tDiary: [tDiary_, 't', 0],
+    saveNote: [saveNote_, 't', 1],
+    council: [council_, 'a', 0],
+    propose: [propose_, 'a', 1],
+    vote: [vote_, 's', 1],
+    meet: [meet_, 't', 1]
   };
 }
 
 function doGet() {
-  return out_({ ok: true, data: { app: '모두의 퀴즈타운', v: 4 } });
+  return out_({ ok: true, data: { app: '모두의 퀴즈타운', v: 5 } });
 }
 function doPost(e) {
   var b;
@@ -1810,6 +1873,8 @@ var ECON = {
   send: false,
   sendMax: 100,
   depMax: 1000,
+  why: true, // 주식을 사고팔 때 이유 쓰기
+  whyMin: 10, // 이유의 가장 짧은 글자 수
   deps: [
     { d: 1, r: 2 },
     { d: 7, r: 10 }
@@ -2166,7 +2231,9 @@ function wallet_(b, me) {
       .slice(-40)
       .reverse()
       .map(log1_),
-    fundLog: fundLog_(tail)
+    fundLog: fundLog_(tail),
+    // 일지는 거래소를 볼 때만 보냅니다.
+    diary: b.market || b.stockId ? myDiary_(me) : undefined
   };
 }
 function log1_(l) {
@@ -2292,7 +2359,8 @@ function withdraw_(b, me) {
 }
 function trade_(b, me) {
   // 사고파는 값은 언제나 서버의 지금 가격입니다. 실제 주식은 시세가 오래됐으면 새로 받고 나서 거래합니다.
-  open_(me.classId);
+  var cfg = ecfg_(open_(me.classId)),
+    why = cfg.why ? reason_(b, cfg) : null;
   refresh_();
   var s = pick_('stocks', 'stockId', b.stockId, me.classId, '주식'),
     sell = b.side === 'sell',
@@ -2309,6 +2377,24 @@ function trade_(b, me) {
   var p = sell ? { qty: q - n, cost: q === n ? 0 : Math.round((cost * (q - n)) / q) } : { qty: q + n, cost: cost + price * n };
   if (h) set_('holds', h, p);
   else add_('holds', { key: key, classId: me.classId, uid: me.uid, stockId: s.stockId, qty: p.qty, cost: p.cost });
+  if (why)
+    append_('diary', [
+      {
+        diaryId: newId_('y'),
+        classId: me.classId,
+        uid: me.uid,
+        nick: me.nick,
+        stockId: s.stockId,
+        name: s.name,
+        side: sell ? '팔기' : '사기',
+        qty: n,
+        price: price,
+        kind: why.kind,
+        why: why.text,
+        gain: sell ? price * n - (cost - p.cost) : '',
+        at: now_()
+      }
+    ]);
   return wallet_(b, me);
 }
 function send_(b, me) {
@@ -2590,6 +2676,8 @@ function saveEcon_(b, me) {
       send: s.send === true,
       sendMax: int_(s.sendMax, 1, BIG, 100),
       depMax: int_(s.depMax, 0, BIG, 1000),
+      why: s.why !== false,
+      whyMin: int_(s.whyMin, 5, 60, 10),
       deps: (Array.isArray(s.deps) ? s.deps : [])
         .slice(0, 4)
         .map(function (d) {
@@ -2844,4 +2932,377 @@ function saveStock_(b, me) {
     return r;
   });
   return tEcon_(b, me);
+}
+
+/* ============ 16. 투자 일지: 사고팔 때 이유를 쓰고, 나중에 돌아봅니다 ============
+ * 일지는 쓴 학생과 담당 교사만 봅니다. */
+var WHY = ['소식을 보고', '주가 흐름', '회사가 하는 일', '내 계획', '느낌으로'];
+function reason_(b, cfg) {
+  var t = str_(b.why, 200, '이유', true);
+  if (WHY.indexOf(b.kind) < 0) throw err_('INPUT', '근거를 골라 주세요.');
+  if (t.length < cfg.whyMin) throw err_('INPUT', '이유를 ' + cfg.whyMin + '자 이상으로 써 주세요.');
+  return { kind: b.kind, text: t };
+}
+function part_(t, o, p) {
+  // 한 줄에서 이어진 몇 칸만 고칩니다. 학생의 돌아보기와 교사의 한마디가 겹쳐도 서로 지우지 않습니다.
+  var ks = keys_(t),
+    f = Object.keys(p),
+    a = ks.indexOf(f[0]);
+  f.forEach(function (k, i) {
+    if (ks[a + i] !== k) throw new Error('part_: 이어진 칸이 아닙니다.');
+    o[k] = String(p[k]);
+  });
+  sheet_(t)
+    .getRange(o._r, a + 1, 1, f.length)
+    .setValues([
+      f.map(function (k) {
+        return enc_(o[k]);
+      })
+    ]);
+}
+function diary1_(prices) {
+  return function (d) {
+    var o = { gain: d.gain === '' ? null : Number(d.gain), now: prices[d.stockId] || null };
+    ['diaryId', 'name', 'side', 'kind', 'why', 'at', 'look', 'lat', 'note'].forEach(function (k) {
+      o[k] = d[k];
+    });
+    ['qty', 'price', 'prize'].forEach(function (k) {
+      o[k] = Number(d[k] || 0);
+    });
+    return o;
+  };
+}
+function prices_(classId) {
+  var o = {};
+  live_('stocks', classId).forEach(function (s) {
+    o[s.stockId] = Number(s.price);
+  });
+  return o;
+}
+function myDiary_(me) {
+  return tail_('diary', 1500)
+    .filter(function (d) {
+      return d.uid === me.uid;
+    })
+    .slice(-30)
+    .reverse()
+    .map(diary1_(prices_(me.classId)));
+}
+function saveLook_(b, me) {
+  open_(me.classId);
+  var d = find_('diary', 'diaryId', String(b.diaryId || ''));
+  if (!d || d.uid !== me.uid) throw err_('INPUT', '없는 일지입니다.');
+  part_('diary', d, { look: str_(b.look, 200, '돌아보기', true), lat: now_() });
+  return { diary: myDiary_(me) };
+}
+function tDiary_(b, me) {
+  var c = own_(me, b.classId),
+    one = diary1_(prices_(c.classId)),
+    now = {};
+  open_(c.classId);
+  mates_(c.classId).forEach(function (u) {
+    now[u.uid] = u;
+  });
+  return {
+    kinds: WHY,
+    list: tail_('diary', 1500)
+      .filter(function (d) {
+        return d.classId === c.classId;
+      })
+      .slice(-300)
+      .reverse()
+      .map(function (d) {
+        var o = one(d),
+          u = now[d.uid];
+        o.uid = d.uid;
+        o.nick = u ? u.nick : d.nick;
+        o.no = u ? u.no : '';
+        return o;
+      })
+  };
+}
+function saveNote_(b, me) {
+  // 한마디를 남기고, 원하면 일지 하나에 한 번 상금을 줍니다.
+  var c = own_(me, b.classId),
+    d = find_('diary', 'diaryId', String(b.diaryId || '')),
+    amt = b.prize ? amount_(b.prize, BIG, '상금') : 0;
+  open_(c.classId);
+  if (!d || d.classId !== c.classId) throw err_('INPUT', '없는 일지입니다.');
+  if (amt && Number(d.prize)) throw err_('INPUT', '이미 상금을 준 일지입니다.');
+  if (
+    amt &&
+    !mates_(c.classId).some(function (u) {
+      return u.uid === d.uid;
+    })
+  )
+    throw err_('INPUT', '지금 학급에 없는 학생입니다.');
+  var note = str_(b.note, 100, '한마디', !amt);
+  if (amt) moves_(c.classId, [{ uid: d.uid, amt: amt, kind: '상금', memo: '투자 일지: ' + d.name }]);
+  part_('diary', d, { note: note, prize: amt || d.prize });
+  return tDiary_(b, me);
+}
+
+/* ============ 17. 국고 회의: 제안 → 투표 → 결과 → 국고에서 쓰기 ============
+ * 비밀 투표입니다. 누가 투표했는지(voted)와 후보마다 몇 표인지(tally)만 따로 적고,
+ * 누가 무엇을 골랐는지는 어디에도 남기지 않습니다. */
+var SAVE = '-'; // '쓰지 않고 모으기'를 뜻하는 후보
+function meetNow_(classId) {
+  return (
+    filter_('meets', function (m) {
+      return m.classId === classId && m.step !== '끝';
+    }).pop() || null
+  );
+}
+function meetProps_(m) {
+  return filter_('props', function (p) {
+    return p.meetId === m.meetId && p.gone !== 'Y';
+  });
+}
+function late_(m) {
+  return !!m.due && m.due <= now_();
+}
+function top_(m) {
+  // 가장 많은 표를 받은 후보들. 표가 하나도 없으면 빈 목록
+  var t = json_(m.tally, {}),
+    max = 0;
+  json_(m.picks, []).forEach(function (k) {
+    max = Math.max(max, t[k] || 0);
+  });
+  return max
+    ? json_(m.picks, []).filter(function (k) {
+        return t[k] === max;
+      })
+    : [];
+}
+function meet1_(m, me, mates) {
+  var teacher = me.role !== 'student',
+    voted = json_(m.voted, []),
+    picks = json_(m.picks, []),
+    open = m.step === '결과' || m.step === '끝',
+    all = meetProps_(m),
+    show =
+      m.step === '제안'
+        ? all.filter(function (p) {
+            return teacher || p.uid === me.uid; // 투표에 오르기 전에는 낸 학생과 교사만 봅니다.
+          })
+        : picks
+            .filter(function (k) {
+              return k !== SAVE;
+            })
+            .map(function (k) {
+              return find_('props', 'propId', k);
+            });
+  var o = {
+    meetId: m.meetId,
+    title: m.title,
+    step: m.step,
+    round: Number(m.round),
+    due: m.due,
+    late: m.step === '투표' && late_(m),
+    total: all.length,
+    save: picks.indexOf(SAVE) >= 0,
+    voted: voted.length,
+    done: voted.indexOf(me.uid) >= 0,
+    props: show.map(function (p) {
+      var q = { propId: p.propId, title: p.title, amt: Number(p.amt), why: p.why, mine: p.uid === me.uid };
+      // 투표하는 동안 학생에게는 누가 낸 제안인지 보이지 않습니다.
+      if (teacher || open || q.mine) q.nick = p.nick;
+      return q;
+    }),
+    at: m.at
+  };
+  if (mates) {
+    o.n = mates.length;
+    if (teacher && m.step === '투표')
+      o.left = mates
+        .filter(function (u) {
+          return voted.indexOf(u.uid) < 0;
+        })
+        .map(function (u) {
+          return u.nick;
+        });
+  }
+  if (open) {
+    o.tally = json_(m.tally, {});
+    o.won = m.won;
+    o.spent = Number(m.spent || 0);
+    o.top = top_(m);
+    o.rat = m.rat;
+  }
+  return o;
+}
+function council_(b, me) {
+  var id = me.role === 'student' ? me.classId : own_(me, b.classId).classId,
+    e = find_('econ', 'classId', id);
+  if (!e || e.on !== 'Y') return { on: false };
+  var cfg = ecfg_(e),
+    m = meetNow_(id);
+  return {
+    on: true,
+    cfg: { unit: cfg.unit, front: cfg.front },
+    fund: Number(e.fund || 0),
+    now: m ? meet1_(m, me, mates_(id)) : null,
+    past: filter_('meets', function (x) {
+      return x.classId === id && x.step === '끝' && x.won !== 'x'; // 중간에 그만둔 회의는 빼고
+    })
+      .slice(-6)
+      .reverse()
+      .map(function (x) {
+        return meet1_(x, me, null);
+      })
+  };
+}
+function propose_(b, me) {
+  var teacher = me.role !== 'student',
+    id = teacher ? own_(me, b.classId).classId : me.classId,
+    e = open_(id),
+    m = meetNow_(id);
+  if (!m || m.step !== '제안') throw err_('DENY', '지금은 제안을 받지 않습니다.');
+  var ps = meetProps_(m),
+    o = null;
+  if (b.propId) {
+    o = ps.filter(function (p) {
+      return p.propId === String(b.propId) && (teacher || p.uid === me.uid);
+    })[0];
+    if (!o) throw err_('INPUT', '없는 제안입니다.');
+  }
+  if (b.del) {
+    if (!o) throw err_('INPUT', '없는 제안입니다.');
+    set_('props', o, { gone: 'Y' });
+    return council_(b, me);
+  }
+  if (
+    !o &&
+    !teacher &&
+    ps.some(function (p) {
+      return p.uid === me.uid;
+    })
+  )
+    throw err_('INPUT', '제안은 한 사람이 하나만 낼 수 있습니다. 낸 제안을 고쳐 주세요.');
+  if (!o && ps.length >= 80) throw err_('LIMIT', '제안이 너무 많습니다.');
+  var p = {
+    title: str_(b.title, 30, '제안', true),
+    amt: amount_(b.amt, BIG, '필요한 돈'),
+    why: str_(b.why, 150, '이유', true)
+  };
+  if (p.amt > Number(e.fund || 0)) throw err_('INPUT', '국고에 있는 돈(' + won_(ecfg_(e), Number(e.fund || 0)) + ')까지만 제안할 수 있습니다.');
+  if (p.why.length < 10) throw err_('INPUT', '이유를 10자 이상으로 써 주세요.');
+  if (o) set_('props', o, p);
+  else {
+    p.propId = newId_('p');
+    p.classId = id;
+    p.meetId = m.meetId;
+    p.uid = me.uid;
+    p.nick = me.nick;
+    p.gone = '';
+    p.at = now_();
+    add_('props', p);
+  }
+  return council_(b, me);
+}
+function vote_(b, me) {
+  open_(me.classId);
+  var m = meetNow_(me.classId),
+    pick = String(b.pick || '');
+  if (!m || m.meetId !== b.meetId || m.step !== '투표' || Number(b.round) !== Number(m.round))
+    throw err_('INPUT', '투표가 바뀌었습니다. 회의소를 다시 열어 주세요.');
+  if (late_(m)) throw err_('DENY', '투표 시간이 끝났습니다.');
+  if (json_(m.picks, []).indexOf(pick) < 0) throw err_('INPUT', '후보를 골라 주세요.');
+  var voted = json_(m.voted, []),
+    t = json_(m.tally, {});
+  if (voted.indexOf(me.uid) >= 0) throw err_('DENY', '이미 투표했습니다.');
+  voted.push(me.uid);
+  t[pick] = (t[pick] || 0) + 1;
+  // 투표한 차례로 표를 짐작할 수 없게 명단은 회원 번호 차례로 적습니다.
+  set_('meets', m, { voted: JSON.stringify(voted.sort()), tally: JSON.stringify(t) });
+  return council_(b, me);
+}
+function meet_(b, me) {
+  var c = own_(me, b.classId),
+    e = open_(c.classId),
+    m = meetNow_(c.classId),
+    op = String(b.op || ''),
+    tell = '';
+  var need = function (step) {
+    if (!m || m.step !== step) throw err_('INPUT', '회의 단계가 바뀌었습니다. 화면을 새로 열어 주세요.');
+  };
+  var start = function (picks, round) {
+    var min = [0, 10, 1440, 4320].indexOf(Number(b.min)) >= 0 ? Number(b.min) : 0;
+    set_('meets', m, {
+      step: '투표',
+      round: round,
+      picks: JSON.stringify(picks),
+      tally: '{}',
+      voted: '[]',
+      won: '',
+      due: min ? Utilities.formatDate(new Date(Date.now() + min * 60000), 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss') : ''
+    });
+  };
+  if (op === 'open') {
+    if (m) throw err_('INPUT', '이미 열린 회의가 있습니다.');
+    m = add_('meets', {
+      meetId: newId_('g'),
+      classId: c.classId,
+      title: str_(b.title, 40, '회의 주제', true),
+      step: '제안',
+      round: 0,
+      picks: '[]',
+      tally: '{}',
+      voted: '[]',
+      due: '',
+      won: '',
+      spent: '',
+      at: now_(),
+      rat: ''
+    });
+    tell = '국고 회의를 열었습니다. 회의소에서 제안을 내 주세요.';
+  } else if (op === 'start') {
+    need('제안');
+    var ok = {};
+    meetProps_(m).forEach(function (p) {
+      ok[p.propId] = p;
+    });
+    var picks = (Array.isArray(b.picks) ? b.picks : []).map(String).filter(function (k, i, a) {
+      return ok[k] && a.indexOf(k) === i;
+    });
+    if (!picks.length) throw err_('INPUT', '투표에 올릴 제안을 골라 주세요.');
+    if (picks.length > 6) throw err_('INPUT', '후보는 6개까지 올릴 수 있습니다.');
+    picks.forEach(function (k) {
+      if (Number(ok[k].amt) > Number(e.fund || 0)) throw err_('INPUT', "'" + ok[k].title + "'에 필요한 돈이 국고보다 많습니다.");
+    });
+    start(picks.concat(SAVE), 1);
+    tell = '투표를 시작했습니다. 회의소에서 한 표를 내 주세요.';
+  } else if (op === 'close') {
+    need('투표');
+    var top = top_(m);
+    set_('meets', m, { step: '결과', won: top.length === 1 ? top[0] : '' });
+    tell = '투표 결과가 나왔습니다. 회의소에서 확인해 보세요.';
+  } else if (op === 'runoff') {
+    need('결과');
+    var tie = top_(m);
+    if (tie.length < 2) throw err_('INPUT', '표가 같은 후보가 없습니다.');
+    start(tie, Number(m.round) + 1);
+    tell = '결선 투표를 시작했습니다. 회의소에서 다시 한 표를 내 주세요.';
+  } else if (op === 'spend') {
+    need('결과');
+    var w = m.won && m.won !== SAVE ? find_('props', 'propId', m.won) : null;
+    if (!w) throw err_('INPUT', '뽑힌 제안이 없습니다.');
+    fund_(e, -Number(w.amt), '국고 사용', '투표로 정함: ' + w.title);
+    set_('meets', m, { step: '끝', spent: w.amt, rat: now_() });
+  } else if (op === 'end') {
+    // 쓰지 않고 마치기. 제안이나 투표 단계에서 마치면 없던 일이 됩니다.
+    if (!m) throw err_('INPUT', '열린 회의가 없습니다.');
+    set_('meets', m, { step: '끝', rat: now_(), won: m.step === '결과' ? m.won : 'x', tally: m.step === '결과' ? m.tally : '{}' });
+  } else throw err_('INPUT', '알 수 없는 작업입니다.');
+  log_(me, '국고 회의 ' + op, m.title);
+  if (tell) {
+    // 학생 화면에 알림을 띄웁니다. 건물 앞 좌표를 함께 받으면 '모이러 가기' 단추가 붙습니다.
+    var n = { id: newId_('n'), text: tell, by: me.nick, k: 'meet' };
+    if (b.x !== undefined) {
+      n.x = int_(b.x, 0, 9999, 0);
+      n.y = int_(b.y, 0, 9999, 0);
+    }
+    cache_().put('n:' + c.classId, JSON.stringify(n), 90);
+  }
+  return council_(b, me);
 }

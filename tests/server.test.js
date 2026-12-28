@@ -256,6 +256,7 @@ fail('login', { id: 'stu02', pw: 'abcd1234' }, 'AUTH', '지운 계정');
 good('signupStudent', { ...st, id: 'stu02', nick: '새' });
 
 /* ===== 학급 경제 ===== */
+const WY = { kind: '내 계획', why: '점검을 위해 사고파는 거래입니다' };
 {
   const A2 = good('login', { id: 'boss', pw: 'pass1234' }).token,
     cl = good('saveClass', { token: A2, name: '경제반', open: true, auto: true }),
@@ -336,14 +337,14 @@ good('signupStudent', { ...st, id: 'stu02', nick: '새' });
   ok(good('withdraw', { token: s1, depId: d2, early: true }).cash === 736, '중간에 찾으면 원금만');
   // 주식
   let k = w(s1).stocks[0];
-  fail('trade', { token: s1, stockId: k.stockId, side: 'sell', qty: 1 }, 'INPUT', '없는 주식 팔기');
-  fail('trade', { token: s1, stockId: k.stockId, side: 'buy', qty: -3 }, 'INPUT', '음수 수량');
-  fail('trade', { token: s1, stockId: k.stockId, side: 'buy', qty: 8 }, 'INPUT', '돈보다 많이 사기');
-  good('trade', { token: s1, stockId: k.stockId, side: 'buy', qty: 3, price: 100 });
+  fail('trade', { ...WY, token: s1, stockId: k.stockId, side: 'sell', qty: 1 }, 'INPUT', '없는 주식 팔기');
+  fail('trade', { ...WY, token: s1, stockId: k.stockId, side: 'buy', qty: -3 }, 'INPUT', '음수 수량');
+  fail('trade', { ...WY, token: s1, stockId: k.stockId, side: 'buy', qty: 8 }, 'INPUT', '돈보다 많이 사기');
+  good('trade', { ...WY, token: s1, stockId: k.stockId, side: 'buy', qty: 3, price: 100 });
   e = good('saveStock', { ...t, stockId: k.stockId, name: k.name, desc: '', price: 130, news: '새 등불 공개' });
   ok(e.stocks[0].hist.length === 2 && e.list[0].stock === 390, '주가 바꾸기와 평가');
-  fail('trade', { token: s1, stockId: k.stockId, side: 'sell', qty: 1, price: 100 }, 'INPUT', '바뀐 주가 알림');
-  r2 = good('trade', { token: s1, stockId: k.stockId, side: 'sell', qty: 1 });
+  fail('trade', { ...WY, token: s1, stockId: k.stockId, side: 'sell', qty: 1, price: 100 }, 'INPUT', '바뀐 주가 알림');
+  r2 = good('trade', { ...WY, token: s1, stockId: k.stockId, side: 'sell', qty: 1 });
   ok(r2.cash === 736 - 300 + 130 && r2.stocks[0].qty === 2 && r2.stocks[0].cost === 200, '팔기');
   good('saveStock', { ...t, stockId: k.stockId, del: true });
   ok(cash(s1) === 826, '회사를 없애면 지금 주가로 돌려줌');
@@ -456,14 +457,14 @@ good('signupStudent', { ...st, id: 'stu02', nick: '새' });
   fail('saveStock', { ...t, code: '005930', name: '또', price: 5 }, 'INPUT', '같은 주식 두 번 등록');
   good('grant', { ...t, uids: [e.list[0].uid], amt: 5000, memo: '용돈' });
   good('wallet', { token: k, market: 1 });
-  good('trade', { token: k, stockId: s0.stockId, side: 'buy', qty: 2, price: 1000 });
+  good('trade', { ...WY, token: k, stockId: s0.stockId, side: 'buy', qty: 2, price: 1000 });
   fake['KRX:005930'][1] = 220000;
   const c0 = calls;
   let w = good('wallet', { token: k, market: 1 }),
     st = w.stocks.find(x => x.stockId === s0.stockId);
   ok(st.price === 1000 && calls === c0, '10분 안에는 다시 묻지 않음');
   later();
-  fail('trade', { token: k, stockId: s0.stockId, side: 'sell', qty: 1, price: 1000 }, 'INPUT', '오래된 값으로 거래하면 새 주가를 알림');
+  fail('trade', { ...WY, token: k, stockId: s0.stockId, side: 'sell', qty: 1, price: 1000 }, 'INPUT', '오래된 값으로 거래하면 새 주가를 알림');
   st = good('wallet', { token: k, market: 1 }).stocks.find(x => x.stockId === s0.stockId);
   ok(st.price === 1100 && st.real.price === 220000 && st.hist.length === 2, '실제 주가 10% 오르면 1100');
   fake['KRX:005930'][1] = 210000;
@@ -480,11 +481,155 @@ good('signupStudent', { ...st, id: 'stu02', nick: '새' });
   delete fake['KRX:005930'];
   later();
   ok(good('tEcon', { ...t, market: 1 }).stocks.at(-1).price === 1050, '시세를 못 받으면 마지막 값 유지');
-  good('trade', { token: k, stockId: s0.stockId, side: 'sell', qty: 2, price: 1050 });
+  good('trade', { ...WY, token: k, stockId: s0.stockId, side: 'sell', qty: 2, price: 1050 });
   ok(good('wallet', { token: k }).cash === 5000 - 2000 + 2100, '사고팔아 남은 돈');
   // 가상 회사는 그대로
   ok(good('tEcon', t).stocks[0].real === null, '가상 회사는 시세 없음');
   box.__demoQuote = null;
+}
+/* ===== 투자 일지 ===== */
+{
+  const A4 = good('login', { id: 'boss', pw: 'pass1234' }).token,
+    PW = 'abcd1234',
+    cl = good('saveClass', { token: A4, name: '일지반', open: true, auto: true }),
+    t = { token: A4, classId: cl.classId };
+  const kid = (id, nick) => {
+    good('signupStudent', { code: cl.code, id, pw: PW, nick, agree: true });
+    return good('login', { id, pw: PW }).token;
+  };
+  const a = kid('diarya', '일지가'),
+    b = kid('diaryb', '일지나');
+  let e = good('saveEcon', { ...t, starter: true });
+  ok(e.cfg.why === true && e.cfg.whyMin === 10, '이유 쓰기는 처음부터 켜짐');
+  good('grant', { ...t, uids: e.list.map(x => x.uid), amt: 1000, memo: '용돈' });
+  const k = e.stocks[0],
+    buy = { token: a, stockId: k.stockId, side: 'buy', qty: 4, price: 100 },
+    R = { kind: '소식을 보고', why: '축제가 다가와 등불 주문이 늘 것 같다' };
+  fail('trade', buy, 'INPUT', '이유 없이 사기');
+  fail('trade', { ...buy, kind: '몰라', why: R.why }, 'INPUT', '없는 근거');
+  fail('trade', { ...buy, kind: R.kind, why: '그냥' }, 'INPUT', '짧은 이유');
+  ok(good('wallet', { token: a }).cash === 1000, '막힌 거래는 돈이 그대로');
+  let w = good('trade', { ...buy, ...R });
+  ok(
+    w.diary.length === 1 && w.diary[0].side === '사기' && w.diary[0].qty === 4 && w.diary[0].gain === null && w.diary[0].now === 100,
+    '산 이유가 일지에 남음'
+  );
+  ok(good('wallet', { token: a }).diary === undefined, '은행·마트에서는 일지를 보내지 않음');
+  good('saveStock', { ...t, stockId: k.stockId, name: k.name, desc: k.desc, price: 130, news: '주문이 늘었습니다' });
+  w = good('trade', { token: a, stockId: k.stockId, side: 'sell', qty: 1, kind: '내 계획', why: '=값이 올라 일부만 팔아 두기로 했다' });
+  ok(w.diary[0].side === '팔기' && w.diary[0].gain === 30 && w.diary[0].why[0] === '=', '판 이익 30, 등호로 시작해도 글자 그대로');
+  ok(w.diary[1].now === 130, '그때 값과 지금 값');
+  // 돌아보기: 내 것만
+  const id = w.diary[1].diaryId;
+  fail('saveLook', { token: b, diaryId: id, look: '남의 일지' }, 'INPUT', '남의 일지 돌아보기');
+  fail('saveLook', { token: a, diaryId: id, look: ' ' }, 'INPUT', '빈 돌아보기');
+  fail('saveLook', { token: A4, diaryId: id, look: '교사' }, 'DENY', '교사가 돌아보기');
+  ok(good('saveLook', { token: a, diaryId: id, look: '소식이 맞아서 올랐다' }).diary[1].look === '소식이 맞아서 올랐다', '돌아보기 저장');
+  ok(good('wallet', { token: b, market: 1 }).diary.length === 0, '남의 일지는 보이지 않음');
+  // 교사: 모아 보기, 한마디와 상금
+  fail('tDiary', { token: a, classId: cl.classId }, 'DENY', '학생이 모아 보기');
+  let y = good('tDiary', t);
+  ok(y.list.length === 2 && y.list[1].nick === '일지가' && y.kinds.length === 5, '교사 모아 보기');
+  fail('saveNote', { ...t, diaryId: id }, 'INPUT', '빈 한마디');
+  y = good('saveNote', { ...t, diaryId: id, note: '근거가 뚜렷합니다', prize: 50 });
+  ok(
+    y.list[1].note === '근거가 뚜렷합니다' && y.list[1].prize === 50 && y.list[1].look === '소식이 맞아서 올랐다',
+    '한마디와 상금, 돌아보기는 그대로'
+  );
+  fail('saveNote', { ...t, diaryId: id, note: '또', prize: 50 }, 'INPUT', '상금은 한 번만');
+  good('saveNote', { ...t, diaryId: id, note: '한마디만 고침' });
+  w = good('wallet', { token: a, market: 1 });
+  ok(w.cash === 1000 - 400 + 130 + 50 && w.diary[1].note === '한마디만 고침' && w.diary[1].prize === 50, '상금은 한 번만 들어옴');
+  const T2 = B;
+  fail('tDiary', { token: T2, classId: cl.classId }, 'DENY', '다른 교사가 일지 보기');
+  fail('saveNote', { token: T2, classId: cl.classId, diaryId: id, note: 'x' }, 'DENY', '다른 교사가 한마디');
+  // 끄기
+  e = good('saveEcon', { ...t, cfg: { ...e.cfg, why: false } });
+  good('trade', { token: a, stockId: k.stockId, side: 'sell', qty: 1 });
+  ok(good('tDiary', t).list.length === 2, '끄면 이유 없이 거래하고 일지도 남지 않음');
+
+  /* ===== 국고 회의 ===== */
+  const fund = async => good('council', t).fund;
+  ok(good('council', { token: a }).now === null, '처음에는 회의가 없음');
+  fail('propose', { token: a, title: '화분', amt: 10, why: '교실이 밝아지면 좋겠습니다' }, 'DENY', '회의 전 제안');
+  fail('meet', { token: a, classId: cl.classId, op: 'open', title: 'x' }, 'DENY', '학생이 회의 열기');
+  fail('meet', { token: T2, classId: cl.classId, op: 'open', title: 'x' }, 'DENY', '다른 교사가 회의 열기');
+  good('grant', { ...t, uids: [e.list[0].uid, e.list[1].uid], amt: 200, memo: '국고 채우기', fine: true });
+  ok(fund() === 400, '국고 400');
+  let m = good('meet', { ...t, op: 'open', title: '국고를 어디에 쓸까요?', x: 100, y: 200 });
+  ok(m.now.step === '제안', '제안 단계');
+  fail('meet', { ...t, op: 'open', title: '또' }, 'INPUT', '회의 두 개');
+  ok(good('sync', { token: a }).notice.x === 100, '학생에게 알림');
+  const P = { token: a, title: '교실 화분', amt: 100, why: '교실 공기가 맑아지고 돌보는 재미가 있습니다' };
+  fail('propose', { ...P, amt: 401 }, 'INPUT', '국고보다 큰 제안');
+  fail('propose', { ...P, why: '짧음' }, 'INPUT', '짧은 이유');
+  fail('propose', { ...P, amt: -5 }, 'INPUT', '음수 제안');
+  m = good('propose', P);
+  fail('propose', { ...P, title: '둘째' }, 'INPUT', '한 사람에 하나');
+  const pa = m.now.props[0].propId;
+  ok(good('propose', { ...P, propId: pa, title: '교실 화분 셋' }).now.props[0].title === '교실 화분 셋', '제안 고치기');
+  ok(good('council', { token: b }).now.props.length === 0 && good('council', { token: b }).now.total === 1, '투표 전에는 남의 제안이 안 보임');
+  fail('propose', { token: b, propId: pa, del: true }, 'INPUT', '남의 제안 지우기');
+  good('propose', { token: b, title: '보드게임', amt: 300, why: '비 오는 날 다 함께 놀 수 있습니다' });
+  m = good('propose', { ...t, title: '선생님 제안', amt: 50, why: '학급 문고를 조금 더 채우면 좋겠습니다' });
+  ok(m.now.props.length === 3 && m.now.props[0].nick === '일지가', '교사는 모두 봄');
+  const [p1, p2, p3] = m.now.props.map(x => x.propId);
+  fail('vote', { token: a, meetId: m.now.meetId, round: 1, pick: p1 }, 'INPUT', '투표 전 투표');
+  fail('meet', { ...t, op: 'start', picks: [] }, 'INPUT', '후보 없이 시작');
+  fail('meet', { ...t, op: 'start', picks: ['없는것'] }, 'INPUT', '없는 후보');
+  fail('meet', { ...t, op: 'close' }, 'INPUT', '단계 건너뛰기');
+  m = good('meet', { ...t, op: 'start', picks: [p1, p2, p2], min: 0 });
+  ok(m.now.props.length === 2 && m.now.save && m.now.n === 2 && m.now.left.length === 2 && m.now.tally === undefined, '투표 시작, 중간 집계는 감춤');
+  let v = good('council', { token: a });
+  ok(v.now.props.find(x => x.propId === p2).nick === undefined && v.now.left === undefined, '누가 낸 제안인지, 누가 안 했는지 학생에게 감춤');
+  fail('propose', { ...P, propId: p1 }, 'DENY', '투표 중 제안 고치기');
+  const V = (token, pick, round = 1) => ({ token, meetId: m.now.meetId, round, pick });
+  fail('vote', V(a, p3), 'INPUT', '후보에 없는 제안');
+  fail('vote', V(A4, p1), 'DENY', '교사 투표');
+  fail('vote', V(a, p1, 2), 'INPUT', '다른 차수');
+  v = good('vote', V(a, p1));
+  ok(v.now.done && v.now.voted === 1 && v.now.tally === undefined, '투표함');
+  fail('vote', V(a, p2), 'DENY', '두 번 투표');
+  good('vote', V(b, p2));
+  const sheet = JSON.stringify(box.rows_('meets')) + JSON.stringify(box.rows_('logs').slice(-3));
+  ok(!/"pick"/.test(sheet) && box.rows_('meets').at(-1).voted.includes('u'), '누가 무엇을 골랐는지 적지 않음');
+  m = good('meet', { ...t, op: 'close' });
+  ok(m.now.step === '결과' && m.now.won === '' && m.now.top.length === 2, '표가 같음');
+  fail('meet', { ...t, op: 'spend' }, 'INPUT', '정해지지 않았는데 쓰기');
+  ok(
+    good('council', { token: a }).now.props.every(x => x.nick),
+    '결과에서는 낸 사람이 보임'
+  );
+  m = good('meet', { ...t, op: 'runoff', min: 10 });
+  ok(m.now.round === 2 && !m.now.save && m.now.voted === 0 && m.now.due, '결선 투표');
+  good('vote', V(a, p2, 2));
+  good('vote', V(b, p2, 2));
+  m = good('meet', { ...t, op: 'close' });
+  ok(m.now.won === p2 && m.now.tally[p2] === 2, '결선 결과');
+  fail('meet', { ...t, op: 'runoff' }, 'INPUT', '같은 표가 없는데 결선');
+  m = good('meet', { ...t, op: 'spend' });
+  ok(m.now === null && m.past[0].spent === 300 && fund() === 100, '국고에서 300 씀');
+  ok(good('wallet', { token: a }).fundLog[0].memo.includes('보드게임'), '국고 내역에 남음');
+  fail('meet', { ...t, op: 'spend' }, 'INPUT', '두 번 쓰기');
+  // 시간이 끝난 투표, 모으기로 결정, 중간에 그만두기
+  good('meet', { ...t, op: 'open', title: '둘째 회의' });
+  m = good('propose', { token: a, title: '간식', amt: 90, why: '모두 함께 먹으면 즐겁습니다' });
+  m = good('meet', { ...t, op: 'start', picks: [good('council', t).now.props[0].propId], min: 10 });
+  good('vote', V(a, '-'));
+  const row = box.rows_('meets').at(-1);
+  box.set_('meets', box.find_('meets', 'meetId', row.meetId), { due: '2020-01-01 00:00:00' });
+  fail('vote', V(b, '-'), 'DENY', '마감 뒤 투표');
+  ok(good('council', { token: b }).now.late, '시간이 끝난 것을 알림');
+  m = good('meet', { ...t, op: 'close' });
+  ok(m.now.won === '-', '모으기로 결정');
+  fail('meet', { ...t, op: 'spend' }, 'INPUT', '모으기인데 쓰기');
+  m = good('meet', { ...t, op: 'end' });
+  ok(m.past.length === 2 && m.past[0].won === '-' && fund() === 100, '쓰지 않고 마침');
+  good('meet', { ...t, op: 'open', title: '셋째' });
+  m = good('meet', { ...t, op: 'end' });
+  ok(m.now === null && m.past.length === 2, '그만둔 회의는 기록에 보이지 않음');
+  good('saveEcon', { ...t, on: false });
+  ok(good('council', { token: a }).on === false, '경제를 닫으면 회의도 닫힘');
 }
 console.log(`서버 점검 ${n}개 중 ${n - bad}개 통과`);
 process.exit(bad ? 1 : 0);

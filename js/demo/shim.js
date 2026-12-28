@@ -2,7 +2,7 @@
  * config.js에 GAS_URL을 넣으면 이 파일은 쓰이지 않습니다. 체험 자료는 이 브라우저에만 남습니다. */
 (function (G) {
   'use strict';
-  var KEY = 'quiztown.demo.v4',
+  var KEY = 'quiztown.demo.v5',
     DB = { sheets: {}, props: {}, files: {} },
     CACHE = {},
     seq = 0,

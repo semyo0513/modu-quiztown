@@ -226,6 +226,7 @@
   spot('mart', '마트', 'house4d', 70, 88, 4, 3);
   spot('market', '거래소', 'house3c', 70, 78, 3, 3);
   spot('jobs', '일자리', 'jobs', 63, 76, 3, 1);
+  spot('hall', '마을 회의소', 'house4e', 56, 92, 4, 3);
   spot('final', '달빛 누각', 'pavilion', 130, 20, 5, 3);
   guard(132, 25, 2);
   // 구역마다 눈에 띄는 건물

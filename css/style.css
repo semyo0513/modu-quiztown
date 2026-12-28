@@ -2084,3 +2084,142 @@ button.mini {
   color: inherit;
   font-weight: 500;
 }
+
+/* ===== 투자 일지와 국고 회의 ===== */
+.seg.kinds {
+  display: flex;
+  flex-wrap: wrap;
+}
+.seg.kinds label {
+  flex: 0 0 auto;
+}
+.seg.kinds span {
+  padding-inline: 16px;
+  white-space: nowrap;
+}
+blockquote {
+  margin: 0;
+  background: var(--tint);
+  border-radius: 12px;
+  padding: 10px 14px;
+  line-height: 1.6;
+}
+.cards .entry > * {
+  flex-basis: 100% !important;
+}
+.reflect {
+  color: var(--ink) !important;
+}
+.reflect b {
+  color: var(--jade);
+  font-weight: 500;
+  margin-right: 4px;
+}
+blockquote .chip {
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
+  margin-right: 4px;
+}
+.inline select {
+  margin: 0;
+}
+.bars {
+  display: grid;
+  gap: 10px;
+}
+.bars h2 {
+  font-size: 20px;
+}
+.bar1 {
+  display: grid;
+  grid-template-columns: minmax(96px, 200px) minmax(0, 1fr) 52px;
+  gap: 12px;
+  align-items: center;
+}
+.bar1 span small {
+  display: block;
+  color: var(--soft);
+}
+.bar1 i {
+  height: 18px;
+  border-radius: 9px;
+  background: var(--tint);
+  overflow: hidden;
+}
+.bar1 i::before,
+.meter i {
+  content: "";
+  display: block;
+  height: 100%;
+  width: var(--w);
+  border-radius: inherit;
+  background: light-dark(#5f8f96, #6ea6ad);
+}
+.bar1.win1 i::before {
+  background: var(--coral);
+}
+.bar1.win1 span,
+.bar1.win1 b {
+  font-weight: 700;
+}
+.bar1 b {
+  font-weight: 500;
+  text-align: right;
+}
+.meter {
+  height: 14px;
+  border-radius: 7px;
+  background: var(--tint);
+  overflow: hidden;
+}
+.steps {
+  display: flex;
+  gap: 8px;
+}
+.steps li {
+  flex: 1;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--soft);
+}
+.steps b {
+  font: 400 17px/1 var(--jua);
+}
+.steps [aria-current] {
+  background: var(--river);
+  color: #fff;
+}
+.topic {
+  font-size: 24px;
+}
+.ballot em {
+  font-style: normal;
+  color: var(--coral-ink);
+  margin-left: 4px;
+}
+.pickf .check {
+  flex: 1 1 200px;
+  align-items: start;
+}
+.pickf .check small {
+  display: block;
+  color: var(--soft);
+}
+.past section {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.past summary + section {
+  margin-top: 8px;
+}
+.openf,
+.pickf {
+  max-width: 760px;
+}

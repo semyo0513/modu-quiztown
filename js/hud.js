@@ -93,7 +93,10 @@
   let nt;
   const nBox = $('notice');
   UI.notice = n => {
+    // 회의소를 보고 있으면 알림 상자 대신 그 창을 새로 고칩니다.
+    if (n.k === 'meet' && UI.onNotice) return UI.onNotice(n);
     const b = nBox;
+    b.dataset.k = n.k || '';
     b.innerHTML = `<div><b>${esc(n.by)}</b><p>${esc(n.text || '모두 여기로 모여 주세요.')}</p></div>${n.x === undefined ? '' : '<button type="button" class="main" data-go>모이러 가기</button>'}<button type="button" class="ghost ic" aria-label="알림 닫기" data-x>${icon.close}</button>`;
     UI.raise(b);
     QT.sfx('open');

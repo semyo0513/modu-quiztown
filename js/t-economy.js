@@ -5,6 +5,9 @@
     num = eco.num,
     api = QT.api;
   let sub = 'now',
+    DY = null, // 투자 일지
+    CO = null, // 국고 회의
+    poll,
     E = null,
     cid = '',
     picked = new Set();
@@ -29,7 +32,14 @@
   QT.teacherEcon = async (set, box, classId, refresh) => {
     if (cid !== classId) picked.clear();
     cid = classId;
+    DY = CO = null;
+    clearTimeout(poll);
+    if (QT.econTab) {
+      sub = QT.econTab; // 마을 건물에서 들어온 자리
+      QT.econTab = '';
+    }
     E = await api('tEcon', { classId });
+    if (!E.on) sub = 'now';
     const paint = () => {
       if (set(E.on ? page() : intro())) bind();
     };
@@ -83,6 +93,8 @@
       ['jobs', '직업'],
       ['mart', '마트'],
       ['stock', '주식'],
+      ['diary', '투자 일지'],
+      ['vote', '국고 투표'],
       ['set', '설정']
     ];
     const page = () => {
@@ -95,7 +107,7 @@
         const sum = E.list.reduce((s, x) => s + x.total, 0),
           n = E.list.length;
         return `<section class="codebar money"><div><small>학급 국고</small><strong>${won(E.fund)}</strong></div><div><small>학생들이 가진 돈</small><strong>${won(sum)}</strong></div><div><small>한 사람 평균</small><strong>${won(n ? Math.round(sum / n) : 0)}</strong></div></section>
-          <div class="row tools"><button type="button" class="main" data-pay>급여 주기</button><button type="button" data-grant>상금·벌금</button><button type="button" data-fund>국고 쓰기</button><button type="button" class="ghost" data-copy>표로 복사</button></div><p class="keys">${E.paid ? '마지막 급여 ' + esc(E.paid.slice(5, 16)) : '아직 급여를 준 적이 없습니다.'} · 화폐 단위 ${esc(E.cfg.unit)} <button type="button" class="mini" data-sub="set">바꾸기</button></p>
+          <div class="row tools"><button type="button" class="main" data-pay>급여 주기</button><button type="button" data-grant>상금·벌금</button><button type="button" data-fund>국고 쓰기</button><button type="button" data-sub="vote">국고 투표</button><button type="button" class="ghost" data-copy>표로 복사</button></div><p class="keys">${E.paid ? '마지막 급여 ' + esc(E.paid.slice(5, 16)) : '아직 급여를 준 적이 없습니다.'} · 화폐 단위 ${esc(E.cfg.unit)} <button type="button" class="mini" data-sub="set">바꾸기</button></p>
           ${n ? `<div class="scroll"><table class="stu"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기" ${picked.size && picked.size === n ? 'checked' : ''}></th><th>학생</th><th>직업</th><th>현금</th><th>예금</th><th>주식</th><th>모두</th></tr></thead><tbody>${E.list.map(s => `<tr><td><input type="checkbox" data-u="${esc(s.uid)}" aria-label="${esc(s.nick)} 고르기" ${picked.has(s.uid) ? 'checked' : ''}></td><td><b>${esc(s.nick)}</b>${s.no ? ` <small>${esc(s.no)}번</small>` : ''}</td><td><div class="jobcell"><select data-job="${esc(s.uid)}" aria-label="${esc(s.nick)} 직업"><option value="">없음</option>${E.jobs.map(j => `<option value="${esc(j.jobId)}" ${j.jobId === s.jobId ? 'selected' : ''}>${esc(j.name)}</option>`).join('')}</select>${s.want ? `<span class="chip wait">${esc(E.jobs.find(j => j.jobId === s.want).name)} 신청</span><button type="button" data-ok="${esc(s.uid)}">맡기기</button><button type="button" class="ghost" data-no="${esc(s.uid)}">거절</button>` : ''}</div></td><td>${num(s.cash)}</td><td>${num(s.dep)}</td><td>${num(s.stock)}</td><td><b>${num(s.total)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">승인된 학생이 없습니다.</p>'}
           <details><summary>최근 거래 ${E.log.length}건</summary><div class="scroll"><table><thead><tr><th>시각</th><th>누구</th><th>종류</th><th>내용</th><th>금액</th></tr></thead><tbody>${E.log.map(l => `<tr><td>${esc(l.at.slice(5, 16))}</td><td>${esc(l.who)}</td><td>${esc(l.kind)}</td><td>${esc(l.memo)}</td><td class="${l.amt < 0 ? 'out' : 'in'}">${l.amt > 0 ? '+' : '−'}${num(Math.abs(l.amt))}</td></tr>`).join('')}</tbody></table></div></details>`;
       },
@@ -120,11 +132,14 @@
         }<div class="row tools"><button type="button" class="main" data-new="item">상품 만들기</button></div><ul class="cards">${E.goods.map((g, i) => `<li><div><h3>${esc(g.name)}</h3><p>${esc(g.desc)}</p><p>${won(g.price)} · 재고 ${g.stock}${g.max ? ` · 한 사람 ${g.max}개` : ''}${g.open ? '' : ' · 진열 안 함'}</p></div><div class="row"><button type="button" data-edit="item:${i}">고치기</button><button type="button" class="ghost" data-del="item:${i}">삭제</button></div></li>`).join('')}</ul>`,
       stock: () =>
         `<div class="row tools"><button type="button" class="main" data-real>실제 주식 등록</button><button type="button" data-new="stock">가상 회사 만들기</button></div><p class="lead">실제 주식은 진짜 시세를 따라 저절로 움직입니다. 가상 회사는 선생님이 소식과 함께 값을 바꿉니다.</p><ul class="cards stocks">${E.stocks.map((s, i) => `<li><div class="shead"><div><h3>${esc(s.name)}</h3><p>${esc(s.desc)}${s.open ? '' : ' · 거래 멈춤'}</p></div>${eco.spark(s.hist)}<div class="price"><strong>${won(s.price)}</strong>${eco.change(s.hist)}</div></div>${eco.real(s.real)}${s.hist.at(-1)?.t ? `<p class="news">${esc(s.hist.at(-1).t)}</p>` : ''}<div class="row"><button type="button" data-edit="stock:${i}">${s.real ? '값·소식 고치기' : '주가 바꾸기'}</button><button type="button" class="ghost" data-del="stock:${i}">삭제</button></div></li>`).join('')}</ul>`,
+      diary: () => (DY ? QT.diary.page(DY, E.cfg) : '<p class="wait" role="status">불러오는 중…</p>'),
+      vote: () => (CO ? QT.council.page(CO) : '<p class="wait" role="status">불러오는 중…</p>'),
       set() {
         const c = E.cfg;
         return `<form class="setf"><h2>화폐</h2>${unitBox(c)}<h2>배움 보상</h2><div class="two">${nf('퀴즈 완주 (만점일 때)', 'quiz', c.quiz, 'min="0" max="100000000"', '점수에 비례해 퀴즈마다 한 번 줍니다.')}${nf('미션 점수 100점에', 'mission', c.mission, 'min="0" max="100000000"', '승인하면 모둠원 모두에게 줍니다.')}${nf('별조각 1개에', 'star', c.star, 'min="0" max="100000000"')}</div>
           <h2>세금</h2><div class="two">${nf('소득세 (%)', 'tax', c.tax, 'min="0" max="50"', '급여에서 떼어 국고로 갑니다.')}${nf('소비세 (%)', 'vat', c.vat, 'min="0" max="50"', '마트 물건값에 더해 국고로 갑니다.')}</div>
           <h2>예금</h2><div class="two">${nf('한 사람 예금 한도', 'depMax', c.depMax, 'min="0" max="100000000"')}<fieldset class="os"><legend>상품: 기간과 만기 이자</legend>${[0, 1, 2].map(i => `<div class="line dep"><label class="grow"><span class="sr">${i + 1}번 상품 기간</span><input type="number" data-d min="1" max="90" placeholder="며칠" value="${c.deps[i]?.d ?? ''}"></label><label class="grow"><span class="sr">${i + 1}번 상품 이자</span><input type="number" data-r min="0" max="100" placeholder="이자 %" value="${c.deps[i]?.r ?? ''}"></label></div>`).join('')}</fieldset></div>
+          <h2>투자 일지</h2>${sw('why', c.why, '주식을 사고팔 때 이유 쓰기')}<p class="keys">근거를 고르고 이유를 써야 거래가 됩니다. 쓴 글은 그 학생과 선생님만 봅니다.</p>${nf('가장 짧은 글자 수', 'whyMin', c.whyMin, 'min="5" max="60"')}
           <h2>학생끼리 보내기</h2>${sw('send', c.send, '친구에게 돈 보내기 켜기')}<p class="keys">돈을 달라고 조르거나 빼앗는 일이 생길 수 있어 처음에는 꺼져 있습니다. 켜면 현황의 최근 거래에서 모두 볼 수 있습니다.</p>${nf('하루에 보낼 수 있는 돈', 'sendMax', c.sendMax, 'min="1" max="100000000"')}
           <p class="err" role="alert"></p><div class="row end"><button type="button" class="ghost" data-close>학급 경제 닫기</button><button type="submit" class="main">저장하기</button></div></form>`;
       }
@@ -132,6 +147,7 @@
 
     // 실제 주식이 있으면 주식 탭을 열 때 시세를 새로 받습니다. 그동안에도 화면은 쓸 수 있습니다.
     async function freshen() {
+      if (sub === 'diary' || sub === 'vote') return more();
       if (sub !== 'stock' || !E.on || !E.stocks.some(s => s.real)) return;
       try {
         const r = await api('tEcon', { classId: cid, market: 1 });
@@ -142,6 +158,33 @@
       } catch {
         // 못 받으면 마지막 값을 그대로 보여 줍니다.
       }
+    }
+    // 투자 일지와 국고 투표는 탭을 열 때 따로 읽습니다.
+    async function more() {
+      const k = sub,
+        r = await api(k === 'diary' ? 'tDiary' : 'council', { classId: cid }).catch(e => ({ err: e.message }));
+      if (sub !== k || !box.isConnected || box.querySelector('.sub [aria-selected=true]')?.dataset.sub !== k) return;
+      if (r.err) return QT.toast(r.err);
+      if (k === 'diary') DY = r;
+      else CO = r;
+      if (document.querySelector('dialog[open]')) return;
+      paint();
+    }
+    // 투표하는 동안에는 몇 명이 했는지 저절로 새로 고칩니다.
+    function watch() {
+      clearTimeout(poll);
+      if (sub !== 'vote' || CO?.now?.step !== '투표') return;
+      poll = setTimeout(() => {
+        if (
+          sub === 'vote' &&
+          box.isConnected &&
+          document.body.dataset.view === 'console' &&
+          !document.hidden &&
+          box.querySelector('[data-close-vote]')
+        )
+          more().finally(watch);
+        else if (box.querySelector('[data-close-vote]')) watch();
+      }, 8000);
     }
     function bind() {
       if (!E.on) {
@@ -160,6 +203,9 @@
         }
         return;
       }
+      const nav = q('.sub'),
+        on = nav.querySelector('[aria-selected=true]');
+      nav.scrollLeft = on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2; // 고른 메뉴가 휴대폰에서도 보이게
       all('[data-sub]', b => {
         b.onclick = () => {
           sub = b.dataset.sub;
@@ -204,6 +250,30 @@
               ...E.list.map(s => [s.no, s.nick, E.jobs.find(j => j.jobId === s.jobId)?.name, s.cash, s.dep, s.stock, s.total])
             ])
           );
+      }
+      if (sub === 'diary' && DY)
+        QT.diary.bindPage(box, DY, {
+          cfg: E.cfg,
+          tsv,
+          repaint: paint,
+          async save(v) {
+            DY = await api('saveNote', { classId: cid, ...v });
+            paint();
+            QT.toast(v.prize ? '한마디와 상금을 보냈습니다.' : '한마디를 남겼습니다.');
+          }
+        });
+      if (sub === 'vote' && CO) {
+        QT.council.bindPage(box, CO, {
+          api: (name, v) => api(name, { classId: cid, ...v }),
+          reload: more,
+          done(r, msg) {
+            CO = r;
+            E.fund = r.fund;
+            paint();
+            QT.toast(msg);
+          }
+        });
+        watch();
       }
       const rb = q('[data-real]');
       if (rb) rb.onclick = register;
@@ -251,6 +321,7 @@
                 ...d,
                 front: d.front === '1',
                 send: d.send === 'on',
+                why: d.why === 'on',
                 deps: [...f.querySelectorAll('.dep')]
                   .map(r => ({ d: r.querySelector('[data-d]').value, r: r.querySelector('[data-r]').value }))
                   .filter(x => x.d !== '')

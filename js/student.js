@@ -214,7 +214,7 @@
     if (id === 'help') return t ? UI.console('asks') : UI.help();
     if (id === 'office') return t ? UI.console('reviews') : UI.missions(true);
     if (id === 'board') return t ? UI.console('missions') : UI.missions();
-    if (['bank', 'mart', 'jobs', 'market'].includes(id)) return UI[id]();
+    if (['bank', 'mart', 'jobs', 'market', 'hall'].includes(id)) return UI[id]();
   };
 
   /* ===== 미션 ===== */

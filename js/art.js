@@ -269,6 +269,18 @@
       c.lineTo(-8, 9);
       c.fill();
     }),
+    house4e: house(4, '#6a4a86', c => {
+      // 투표함과 표
+      c.fillStyle = '#fffaf0';
+      c.strokeStyle = '#6a4a86';
+      c.lineWidth = 2;
+      c.fillRect(-5, -12, 10, 11);
+      c.strokeRect(-5, -12, 10, 11);
+      c.fillStyle = '#6a4a86';
+      R(c, -11, -2, 22, 13, 2);
+      c.fillStyle = '#fff5df';
+      c.fillRect(-6, 0, 12, 2.4);
+    }),
     house3c: house(3, '#3b5a8a', c => {
       c.strokeStyle = '#d8402f';
       c.lineWidth = 3;

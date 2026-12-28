@@ -31,7 +31,7 @@ QT.demoReady = new Promise(resolve =>
           tradetime: new Date(tick * 6e5)
         };
       };
-      if (P.getProperty('SEEDED') !== '5') {
+      if (P.getProperty('SEEDED') !== '6') {
         window.__demoReset();
         const quiet = Logger.log;
         Logger.log = () => {};
@@ -218,7 +218,15 @@ QT.demoReady = new Promise(resolve =>
           ['모래', '학급 기자']
         ].forEach(([n, j]) => eco('setJob', { uid: who(n), jobId: jid(j) }));
         eco('payday');
+        for (let i = 0; i < 3; i++) eco('payday', { again: true }); // 지난 급여들: 국고에 소득세가 모입니다
         call('applyJob', { jobId: jid('환경 지킴이') }, tk[8]);
+        // 투자 일지: 산 이유 → 주가가 움직인 뒤 돌아보기
+        const stock = n => e.stocks.find(x => x.name === n),
+          trade = (i, n, side, qty, kind, why) => call('trade', { stockId: stock(n).stockId, side, qty, kind, why }, tk[i]).diary[0].diaryId;
+        const y1 = trade(1, '등불전기', 'buy', 2, '소식을 보고', '학교 축제가 다가온다고 해서 등불 주문이 늘 것 같다'),
+          y2 = trade(3, '솔숲제지', 'buy', 2, '회사가 하는 일', '공책을 만드는 회사라서 새 학기에 많이 팔릴 것 같다');
+        trade(5, '포구수산', 'buy', 1, '느낌으로', '바다가 좋아서 골랐다. 다음에는 소식도 읽어 보겠다');
+        trade(4, '등불전기', 'buy', 1, '주가 흐름', '아직 값이 처음과 같아서 오르기 전에 사 두려고 한다');
         [
           ['등불전기', 108, '밤 산책하는 사람이 늘었습니다'],
           ['솔숲제지', 74, '종이 아껴 쓰기 운동이 시작됐습니다'],
@@ -230,12 +238,29 @@ QT.demoReady = new Promise(resolve =>
           e = eco('saveStock', { stockId: k.stockId, name: k.name, desc: k.desc, price, news });
         });
         eco('saveStock', { code: 'KRX:005930', name: '삼성전자', desc: '반도체와 휴대전화를 만드는 회사', price: 100 });
+        trade(1, '등불전기', 'sell', 1, '내 계획', '이익이 났을 때 하나는 팔아서 예금에 넣기로 했다');
+        call('saveLook', { diaryId: y1, look: '축제 주문 소식이 나와서 예상대로 올랐다. 소식을 먼저 읽은 것이 도움이 됐다' }, tk[1]);
+        call('saveLook', { diaryId: y2, look: '종이를 아껴 쓰자는 소식에 내렸다. 반대되는 소식도 찾아봐야겠다' }, tk[3]);
+        eco('saveNote', { diaryId: y1, note: '소식을 근거로 들고 결과까지 견주어 본 점이 좋습니다.', prize: 30 });
         const shop = call('wallet', {}, tk[2]);
-        call('trade', { stockId: shop.stocks[0].stockId, side: 'buy', qty: 1 }, tk[2]);
+        trade(2, '등불전기', 'buy', 1, '주가 흐름', '며칠 동안 꾸준히 올라서 조금 더 오를 것 같다');
         call('deposit', { amt: 100, days: 7 }, tk[1]);
         const got = call('buy', { itemId: shop.goods.find(x => x.name === '신청곡 재생권').itemId }, tk[2]);
         call('useItem', { buyId: got.buys[0].buyId }, tk[2]);
-        P.setProperty('SEEDED', '5');
+        // 국고 회의: 제안을 받아 투표하는 중. 체험 학생은 아직 투표하지 않았습니다.
+        eco('meet', { op: 'open', title: '국고를 어디에 쓸까요?' });
+        [
+          [2, '비 오는 날 할 보드게임', 150, '밖에 나가지 못하는 날에도 모둠끼리 어울려 놀 수 있습니다'],
+          [4, '교실 창가 화분', 80, '돌아가며 물을 주면 교실이 환해지고 책임감도 생깁니다'],
+          [7, '학급 문집 표지 인쇄', 120, '우리가 쓴 글을 책으로 묶으면 오래 간직할 수 있습니다'],
+          [9, '과자 잔치', 200, '시험이 끝난 날 다 함께 먹으면 즐겁습니다']
+        ].forEach(([i, title, amt, why]) => call('propose', { title, amt, why }, tk[i]));
+        const mt = eco('council').now,
+          pk = mt.props.slice(0, 3).map(p => p.propId);
+        eco('meet', { op: 'start', picks: pk });
+        [0, 2, 1, 0, 0, 2, 9].forEach((v, i) => call('vote', { meetId: mt.meetId, round: 1, pick: pk[v] || '-' }, tk[i + 1]));
+        cache_().remove('n:' + c.classId);
+        P.setProperty('SEEDED', '6');
       }
       // 바깥 '미션 교실' 흉내
       window.__demoFetch = u => {
