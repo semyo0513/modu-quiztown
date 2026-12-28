@@ -3080,7 +3080,7 @@ function meet1_(m, me, mates) {
     picks = json_(m.picks, []),
     open = m.step === '결과' || m.step === '끝',
     all = meetProps_(m),
-    show =
+    cand =
       m.step === '제안'
         ? all.filter(function (p) {
             return teacher || p.uid === me.uid; // 투표에 오르기 전에는 낸 학생과 교사만 봅니다.
@@ -3103,7 +3103,7 @@ function meet1_(m, me, mates) {
     save: picks.indexOf(SAVE) >= 0,
     voted: voted.length,
     done: voted.indexOf(me.uid) >= 0,
-    props: show.map(function (p) {
+    props: cand.map(function (p) {
       var q = { propId: p.propId, title: p.title, amt: Number(p.amt), why: p.why, mine: p.uid === me.uid };
       // 투표하는 동안 학생에게는 누가 낸 제안인지 보이지 않습니다.
       if (teacher || open || q.mine) q.nick = p.nick;
